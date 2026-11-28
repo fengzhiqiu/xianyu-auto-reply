@@ -49,15 +49,15 @@ class AutoReplyAiMixin:
             if not account:
                 return None
             
-            # 【新增】检查是否开启"已下单用户禁止AI回复"开关
+            # 已购拦截仅针对当前商品，不阻止老客户咨询其他商品。
             if account.ai_reply_block_ordered_users:
-                # 检查该买家是否在订单表中有订单记录
-                has_orders = await self._check_user_has_orders(session, send_user_id)
+                # 按卖家账号、买家和当前商品匹配订单。
+                has_orders = await self._check_user_has_orders(session, send_user_id, item_id)
                 if has_orders:
-                    logger.info(f"【{self.cookie_id}】用户 {send_user_id} 已下单，跳过AI回复（ai_reply_block_ordered_users=True）")
+                    logger.info(f"【{self.cookie_id}】用户 {send_user_id} 已购买当前商品 {item_id}，跳过AI回复（ai_reply_block_ordered_users=True）")
                     if reply_trace is not None:
-                        reply_trace.setdefault("context_snapshot", {})["ai_blocked_reason"] = "ordered_user"
-                        reply_trace.setdefault("context_snapshot", {})["buyer_has_orders"] = True
+                        reply_trace.setdefault("context_snapshot", {})["ai_blocked_reason"] = "ordered_same_item"
+                        reply_trace.setdefault("context_snapshot", {})["buyer_has_orders_for_item"] = True
                     return None  # 返回None，流程会自动进入默认回复判断
             
             ai_engine = get_ai_reply_engine()
@@ -264,35 +264,37 @@ class AutoReplyAiMixin:
             logger.warning(f"【{self.cookie_id}】从数据库反查买家上下文失败: {e}")
             return "", ""
 
-    async def _check_user_has_orders(self, session: AsyncSession, buyer_user_id: str) -> bool:
-        """检查指定买家在当前账号下是否有订单记录
+    async def _check_user_has_orders(self, session: AsyncSession, buyer_user_id: str, item_id: Optional[str]) -> bool:
+        """检查指定买家在当前卖家账号下是否有当前商品的订单记录
         
         Args:
             session: 数据库会话
             buyer_user_id: 买家用户ID
+            item_id: 当前咨询商品ID；缺失时不做跨商品推断
             
         Returns:
             True表示有订单，False表示无订单
         """
         try:
             # 防御性检查：买家ID为空时直接返回False
-            if not buyer_user_id or not buyer_user_id.strip():
-                logger.info(f"【{self.cookie_id}】买家ID为空，跳过订单检查")
+            if not buyer_user_id or not buyer_user_id.strip() or not item_id or not item_id.strip():
+                logger.info(f"【{self.cookie_id}】买家或商品ID为空，跳过同商品订单检查")
                 return False
             
-            # 检查订单表中是否存在该买家的订单记录
+            # 检查订单表中是否存在该买家对当前商品的订单记录
             # 使用 account_id 字段匹配卖家账号（对应订单表的 seller_account_id）
             # 注意：account_id 和 buyer_id 都可能为 None，需要显式排除
             stmt = select(exists().where(
                 XYOrder.account_id == self.cookie_id,
                 XYOrder.buyer_id == buyer_user_id,
+                XYOrder.item_id == item_id,
                 XYOrder.account_id.isnot(None),  # 显式排除 account_id 为空的记录
                 XYOrder.buyer_id.isnot(None),    # 显式排除 buyer_id 为空的记录
             ))
             result = await session.execute(stmt)
             has_orders = result.scalar()
             
-            logger.info(f"【{self.cookie_id}】检查买家 {buyer_user_id} 订单记录: {has_orders}")
+            logger.info(f"【{self.cookie_id}】检查买家 {buyer_user_id} 商品 {item_id} 订单记录: {has_orders}")
             return bool(has_orders)
             
         except Exception as e:

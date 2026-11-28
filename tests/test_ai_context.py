@@ -66,4 +66,20 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
   r=await c.order_context(Session([self.order(order_no=str(n))for n in range(6)]),self.a,'buyer','product')
   self.assertTrue(r['has_more']);self.assertEqual(len(r['orders']),5)
 
+class OrderGateTests(unittest.IsolatedAsyncioTestCase):
+ async def test_gate_scoped_to_seller_buyer_and_item(self):
+  from app.services.xianyu.auto_reply_ai import AutoReplyAiMixin
+  gate=AutoReplyAiMixin();gate.cookie_id='seller'
+  session=Session(True)
+  with patch.object(Result,'scalar',lambda r:r.value,create=True):
+   self.assertTrue(await gate._check_user_has_orders(session,'buyer','product'))
+  sql=str(session.queries[0].compile(dialect=mysql.dialect(),compile_kwargs={'literal_binds':True}))
+  for part in ["account_id = 'seller'","buyer_id = 'buyer'","item_id = 'product'"]:self.assertIn(part,sql)
+ async def test_missing_item_does_not_block_all_purchases(self):
+  from app.services.xianyu.auto_reply_ai import AutoReplyAiMixin
+  gate=AutoReplyAiMixin();gate.cookie_id='seller';session=Session(True)
+  self.assertFalse(await gate._check_user_has_orders(session,'buyer',None))
+  self.assertFalse(await gate._check_user_has_orders(session,'buyer',''))
+  self.assertEqual(session.queries,[])
+
 if __name__=='__main__': unittest.main()
