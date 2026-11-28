@@ -14,6 +14,7 @@ from common.db.session import async_session_maker
 from common.models.auto_reply_message_log import XYAutoReplyMessageLog
 from common.models.xy_catalog_item import XYCatalogItem
 from common.models.xy_order import XYOrder
+from common.services.ai_context_service import product_context, order_context
 
 
 class AutoReplyAiMixin:
@@ -104,12 +105,13 @@ class AutoReplyAiMixin:
                     except Exception:
                         price = 0
                     
-                    metadata = item.metadata_json or {}
-                    desc = metadata.get("detail", "") or metadata.get("description", "") or ""
+                    product = await product_context(session, account, item)
+                    desc = product["description"]
                     item_info = {
                         "title": item.title or "未知商品",
                         "price": price,
                         "desc": desc or "暂无商品描述",
+                        "description_context": {k:v for k,v in product.items() if k != "description"},
                         "ai_prompt": item.ai_prompt or "",
                     }
                 else:
@@ -128,6 +130,7 @@ class AutoReplyAiMixin:
                     "ai_prompt": "",
                 }
 
+            item_info["order_context"] = await order_context(session, account, send_user_id, item_id)
             if reply_trace is not None:
                 reply_trace.setdefault("context_snapshot", {})["ai_item_info"] = item_info
             
