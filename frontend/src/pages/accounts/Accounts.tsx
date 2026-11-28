@@ -1,3 +1,4 @@
+import { AIProtectionFields, DEFAULT_AI_PROTECTION, type AIProtectionConfig } from './AIProtectionFields'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -203,6 +204,7 @@ export function Accounts() {
   const [aiModelName, setAiModelName] = useState('')
   const [aiMaxDiscountPercent, setAiMaxDiscountPercent] = useState(10)
   const [aiMaxDiscountAmount, setAiMaxDiscountAmount] = useState(100)
+  const [aiProtection, setAiProtection] = useState<AIProtectionConfig>(DEFAULT_AI_PROTECTION)
   const [aiMaxBargainRounds, setAiMaxBargainRounds] = useState(3)
   const [aiCustomPrompts, setAiCustomPrompts] = useState('')
   const [aiTimeRangeStart, setAiTimeRangeStart] = useState('')
@@ -1448,6 +1450,7 @@ export function Accounts() {
       setAiMaxDiscountPercent(settings.max_discount_percent ?? 10)
       setAiMaxDiscountAmount(settings.max_discount_amount ?? 100)
       setAiMaxBargainRounds(settings.max_bargain_rounds ?? 3)
+      setAiProtection({ ...DEFAULT_AI_PROTECTION, ...settings.protection })
       setAiCustomPrompts(settings.custom_prompts ?? '')
       const formatTime = (t: string | undefined | null) => {
         if (!t) return ''
@@ -1564,6 +1567,7 @@ export function Accounts() {
         max_discount_amount: aiMaxDiscountAmount,
         max_bargain_rounds: aiMaxBargainRounds,
         custom_prompts: aiCustomPrompts,
+        protection: aiProtection,
         ai_time_range_start: aiTimeRangeStart,
         ai_time_range_end: aiTimeRangeEnd,
         manual_reply_ai_pause_enabled: aiManualReplyPauseEnabled,
@@ -1610,6 +1614,7 @@ export function Accounts() {
         max_discount_amount: aiMaxDiscountAmount,
         max_bargain_rounds: aiMaxBargainRounds,
         custom_prompts: aiCustomPrompts,
+        protection: aiProtection,
         ai_time_range_start: aiTimeRangeStart,
         ai_time_range_end: aiTimeRangeEnd,
         manual_reply_ai_pause_enabled: aiManualReplyPauseEnabled,
@@ -3895,6 +3900,8 @@ export function Accounts() {
                       </button>
                     </div>
                   </div>
+
+                  <AIProtectionFields value={aiProtection} onChange={setAiProtection} />
 
                   {/* 议价设置 */}
                   <div className="border-t border-slate-200 dark:border-slate-700 pt-4">

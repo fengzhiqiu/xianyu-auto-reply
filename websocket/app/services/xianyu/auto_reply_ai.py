@@ -15,6 +15,7 @@ from common.models.auto_reply_message_log import XYAutoReplyMessageLog
 from common.models.xy_catalog_item import XYCatalogItem
 from common.models.xy_order import XYOrder
 from common.services.ai_context_service import product_context, order_context
+from common.services.ai_protection_service import admit_ai, blocked_notice, AIProtectionBlocked, CURRENT_AI_LEASE
 
 
 class AutoReplyAiMixin:
@@ -43,6 +44,8 @@ class AutoReplyAiMixin:
             AI回复内容,None表示不使用AI回复
         """
         reply_trace = self._reply_trace_var.get()
+        lease = None
+        lease_token = None
         try:
             
             account = await self._get_account(session)
@@ -88,6 +91,8 @@ class AutoReplyAiMixin:
                 reply_trace["ai_model_name"] = ai_settings.get("model_name")
                 reply_trace["ai_provider_name"] = ai_provider_name
             
+            lease = await admit_ai(ai_settings, self.cookie_id, send_user_id, item_id, send_message)
+            lease_token = CURRENT_AI_LEASE.set(lease)
             item_info = {}
             if item_id:
                 stmt = select(XYCatalogItem).where(
@@ -158,9 +163,25 @@ class AutoReplyAiMixin:
             logger.info(f"【{self.cookie_id}】AI回复生成失败或返回空")
             return None
             
+        except AIProtectionBlocked as exc:
+            if reply_trace is not None:
+                reply_trace.update(process_status="skipped", decision_reason="ai_guard_" + exc.reason)
+                reply_trace.setdefault("context_snapshot", {})["ai_protection_reason"] = exc.reason
+            logger.info(f"【{self.cookie_id}】AI防刷拦截: {exc.reason}")
+            notice = await blocked_notice(self.cookie_id, send_user_id, exc.reason)
+            if notice and reply_trace is not None:
+                reply_trace.update(reply_strategy="ai_guard", matched_rule_type="ai_guard", reply_mode="text", reply_text=notice)
+                reply_trace["reply_segments"] = self._build_text_reply_segments(notice)
+            return notice or "EMPTY_REPLY"
         except Exception as e:
             logger.error(f"【{self.cookie_id}】获取AI回复失败: {e}")
             return None
+
+        finally:
+            if lease_token is not None:
+                CURRENT_AI_LEASE.reset(lease_token)
+            if lease is not None:
+                await lease.release()
 
     async def _pause_ai_reply_after_manual_message(
         self, chat_id: str, item_id: str, log_payload: Dict[str, Any]
