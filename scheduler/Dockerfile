@@ -47,8 +47,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/* /root/.cache
 
 # 安装Playwright浏览器
+COPY docker/verify_chromium.py /tmp/verify_chromium.py
 RUN python -m playwright install --with-deps chromium \
-    && rm -rf /var/lib/apt/lists/* /root/.cache/ms-playwright/.links
+    && python /tmp/verify_chromium.py playwright \
+    && rm -rf /tmp/verify_chromium.py /var/lib/apt/lists/* /root/.cache/ms-playwright/.links
 
 # 创建日志目录
 RUN mkdir -p /app/scheduler/logs

@@ -49,9 +49,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/* /root/.cache
 
 # 浏览器：playwright 安装系统依赖，patchright 复用同一套依赖，避免第二次 apt
+COPY docker/verify_chromium.py /tmp/verify_chromium.py
 RUN python -m playwright install --with-deps chromium \
     && python -m patchright install chromium \
-    && rm -rf /var/lib/apt/lists/* /root/.cache/ms-playwright/.links
+    && python /tmp/verify_chromium.py playwright patchright \
+    && rm -rf /tmp/verify_chromium.py /var/lib/apt/lists/* /root/.cache/ms-playwright/.links
 
 # 创建目录
 RUN mkdir -p /app/websocket/logs /app/static /app/browser_data
