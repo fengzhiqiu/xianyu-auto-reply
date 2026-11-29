@@ -10,10 +10,24 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from common.db.base_class import Base, TimestampMixin
+
+LISTING_MONITOR_ITEM_QUERY_INDEXES = (
+    "idx_lmi_publish_created",
+    "idx_lmi_owner_created_publish_id",
+)
 
 
 class ListingMonitorItem(TimestampMixin, Base):
@@ -26,6 +40,9 @@ class ListingMonitorItem(TimestampMixin, Base):
         Index("idx_lmi_owner", "owner_id"),
         Index("idx_lmi_publish_time", "publish_time"),
         Index("idx_lmi_created", "created_at"),
+        # 全站列表按发布时间定位，普通用户列表及总数按归属和采集时间定位。
+        Index(LISTING_MONITOR_ITEM_QUERY_INDEXES[0], "publish_time", "id", "created_at"),
+        Index(LISTING_MONITOR_ITEM_QUERY_INDEXES[1], "owner_id", "created_at", "publish_time", "id"),
         # 「采集商品发送私信」定时任务：order_status='success' + is_dm_sent=0 + ordered_at>=cutoff
         Index("idx_lmi_dm_send", "order_status", "is_dm_sent", "ordered_at"),
         # 「采集商品自动下单」定时任务：is_ordered=0 + order_attempts<上限
@@ -60,6 +77,9 @@ class ListingMonitorItem(TimestampMixin, Base):
     seller_avatar: Mapped[str | None] = mapped_column(String(1000), comment="卖家头像URL")
     want_count: Mapped[str | None] = mapped_column(String(32), comment="想要数（从营销标签解析的真实想要人数）")
     tags: Mapped[str | None] = mapped_column(String(500), comment="商品营销标签（逗号分隔，如：4天内上新,235人想要）")
+    is_free_shipping: Mapped[bool | None] = mapped_column(Boolean, comment="是否包邮（NULL=未知）")
+    seller_credit_level: Mapped[int | None] = mapped_column(Integer, comment="卖家信用等级（1~5）")
+    seller_credit_label: Mapped[str | None] = mapped_column(String(50), comment="卖家信用等级文本")
     publish_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), comment="商品发布时间")
     target_url: Mapped[str | None] = mapped_column(String(1000), comment="商品详情跳转URL")
     raw_json: Mapped[str | None] = mapped_column(Text, comment="商品原始数据（搜索结果项JSON，兜底）")

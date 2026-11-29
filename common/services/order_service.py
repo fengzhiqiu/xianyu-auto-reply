@@ -24,6 +24,8 @@ from loguru import logger
 from common.models.xy_order import XYOrder
 from common.models.xy_catalog_item import XYCatalogItem
 from common.models.auto_reply_message_log import XYAutoReplyMessageLog
+from common.services.order_delivery_result import attach_delivery_result
+from common.utils.date_filters import date_range_conditions
 
 
 # 复用的 goofish API 连接池（TCPConnector）
@@ -132,7 +134,6 @@ class OrderService:
             (订单列表, 总数, 商品标题字典)
         """
         from sqlalchemy import and_, or_
-        from datetime import datetime, timedelta
         
         base_stmt = select(XYOrder)
         conditions = []
@@ -179,21 +180,8 @@ class OrderService:
         if is_rated is not None:
             conditions.append(XYOrder.is_rated == is_rated)
         
-        # 时间范围筛选
-        if start_date:
-            try:
-                start_dt = datetime.strptime(start_date, "%Y-%m-%d")
-                conditions.append(XYOrder.placed_at >= start_dt)
-            except ValueError:
-                logger.warning(f"无效的开始日期格式: {start_date}")
-        
-        if end_date:
-            try:
-                # 结束日期需要加一天，以包含当天的所有数据
-                end_dt = datetime.strptime(end_date, "%Y-%m-%d") + timedelta(days=1)
-                conditions.append(XYOrder.placed_at < end_dt)
-            except ValueError:
-                logger.warning(f"无效的结束日期格式: {end_date}")
+        # 北京时间日期范围：校验后共同应用于列表和总数。
+        conditions.extend(date_range_conditions(XYOrder.placed_at, start_date, end_date))
         
         # 关联自动发货消息日志的发送状态筛选
         # 取每个订单号最新一条自动发货日志（以 max(id) 近似最新，与发送状态展示口径一致），
@@ -229,14 +217,24 @@ class OrderService:
         total = total_result.scalar() or 0
         
         offset = (page - 1) * page_size
-        # MySQL 不支持 NULLS LAST，用 CASE WHEN 实现 NULL 排最后
-        from sqlalchemy import case
-        stmt = base_stmt.order_by(
-            case((XYOrder.placed_at.is_(None), 1), else_=0),
-            XYOrder.placed_at.desc()
-        ).offset(offset).limit(page_size)
-        result = await self.session.execute(stmt)
-        orders = list(result.scalars().all())
+        # 下单时间相同按主键倒序，订单状态更新时不改变默认分页顺序。时间为空的记录排在最后。
+        stmt = base_stmt.order_by(XYOrder.placed_at.desc(), XYOrder.id.desc()).offset(offset).limit(page_size)
+        orders = []
+        if not conditions and offset + page_size <= total:
+            # 先用现有索引定位页尾时间，外层仅对到达本页所需的时间范围排序。
+            # 包含页尾同一时间的全部记录，由主键决定它们在当前页的位置。
+            page_end_time = (
+                select(XYOrder.placed_at)
+                .order_by(XYOrder.placed_at.desc())
+                .offset(offset + page_size - 1).limit(1)
+                .correlate(None).scalar_subquery()
+            )
+            result = await self.session.execute(stmt.where(XYOrder.placed_at >= page_end_time))
+            orders = list(result.scalars().all())
+        if len(orders) < page_size:
+            # 末页不足一页或页尾时间为空时，使用完整排序读取该页。
+            result = await self.session.execute(stmt)
+            orders = list(result.scalars().all())
         
         item_ids = [order.item_id for order in orders if order.item_id]
         item_titles = await self._get_item_titles(owner_id, item_ids)
@@ -464,6 +462,8 @@ class OrderService:
         delivery_method: str,
         delivery_content: str | None = None,
         buyer_fish_nick: str | None = None,
+        *,
+        delivery_result: dict | None = None,
     ) -> bool:
         """更新订单发货信息
         
@@ -473,6 +473,7 @@ class OrderService:
             delivery_method: 发货方式 (manual-手动发货, auto-自动发货, scheduled-定时发货)
             delivery_content: 发货内容（卡券内容）
             buyer_fish_nick: 买家闲鱼昵称（明文）
+            delivery_result: 可选的结构化发货结果，与状态在同一事务保存
             
         Returns:
             是否更新成功
@@ -490,6 +491,7 @@ class OrderService:
             if buyer_fish_nick:
                 values["buyer_fish_nick"] = buyer_fish_nick
 
+            values = await attach_delivery_result(self.session, order_no, values, delivery_result)
             stmt = (
                 update(XYOrder)
                 .where(XYOrder.order_no == order_no)
@@ -499,7 +501,7 @@ class OrderService:
             await self.session.commit()
             return result.rowcount > 0
         except Exception as e:
-            logger.error(f"更新订单发货信息失败: {e}")
+            logger.opt(exception=e).error(f"更新订单发货信息失败: order_no={order_no}, 错误={e}")
             await self.session.rollback()
             return False
 
@@ -509,13 +511,15 @@ class OrderService:
         delivery_method: str,
         delivery_content: str | None = None,
         buyer_fish_nick: str | None = None,
+        *,
+        delivery_result: dict | None = None,
     ) -> bool:
         """专为「禁止发货 + 主动关闭订单 + 关闭后只发卡券」场景设计的记录方法
 
         与 update_order_delivery_info 的区别：
           - 不修改 status：因为订单已经被卖家主动关闭（status 已由关闭流程更新），
             这里再标记为 'shipped' 会导致与闲鱼平台真实状态冲突
-          - 写入 card_only_delivered：标记只发卡券流程已完成，供自动续售识别该场景
+          - 写入 card_only_delivered 防重复；是否完成还需核对结构化发货结果
           - 不清空 delivery_fail_reason：保留 pre_delivery_check_and_close 写入的
             "禁止发货原因"，便于后续追溯为什么走了 card_only 流程
 
@@ -526,6 +530,7 @@ class OrderService:
             delivery_method: 发货方式（沿用 'auto' / 'manual' / 'scheduled' 等）
             delivery_content: 补发的卡券内容（>2000 字会截断）
             buyer_fish_nick: 买家闲鱼昵称（明文）
+            delivery_result: 可选的结构化发货结果，与防重标记在同一事务保存
 
         Returns:
             是否更新成功
@@ -542,6 +547,7 @@ class OrderService:
             if buyer_fish_nick:
                 values["buyer_fish_nick"] = buyer_fish_nick
 
+            values = await attach_delivery_result(self.session, order_no, values, delivery_result)
             stmt = (
                 update(XYOrder)
                 .where(XYOrder.order_no == order_no)
@@ -551,7 +557,7 @@ class OrderService:
             await self.session.commit()
             return result.rowcount > 0
         except Exception as e:
-            logger.error(f"记录已关闭订单的卡券补发信息失败: {e}")
+            logger.opt(exception=e).error(f"记录已关闭订单的卡券补发信息失败: order_no={order_no}, 错误={e}")
             await self.session.rollback()
             return False
 
@@ -561,11 +567,14 @@ class OrderService:
         delivery_method: str,
         delivery_content: str | None = None,
         buyer_fish_nick: str | None = None,
+        *,
+        delivery_result: dict | None = None,
     ) -> bool:
-        """记录账号级“只发卡券”已处理结果，不伪造闲鱼平台订单状态。
+        """记录已取卡的防重结果，不伪造平台状态，也不将部分发货视为完成。
 
         卡券内容在调用本方法前可能已经从库存/API 中取出，因此即使消息发送失败也要
         持久化防重标记和内容，避免定时任务再次消费一张新卡券。失败原因由调用方随后写入。
+        delivery_result 可选，存在时与内容及防重标记原子保存；返回是否保存成功。
         """
         try:
             if delivery_content and len(delivery_content) > 2000:
@@ -580,6 +589,7 @@ class OrderService:
             if buyer_fish_nick:
                 values["buyer_fish_nick"] = buyer_fish_nick
 
+            values = await attach_delivery_result(self.session, order_no, values, delivery_result)
             stmt = (
                 update(XYOrder)
                 .where(XYOrder.order_no == order_no)
@@ -589,7 +599,7 @@ class OrderService:
             await self.session.commit()
             return result.rowcount > 0
         except Exception as e:
-            logger.error(f"记录只发卡券结果失败: {e}")
+            logger.opt(exception=e).error(f"记录只发卡券结果失败: order_no={order_no}, 错误={e}")
             await self.session.rollback()
             return False
 

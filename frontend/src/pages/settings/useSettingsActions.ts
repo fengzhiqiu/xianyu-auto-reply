@@ -98,7 +98,13 @@ export function useSettingsActions(getSettings: SettingsGetter) {
       return
     }
     await run('smtp', async () => {
-      await persist({ smtp_server: String(settings.smtp_server || ''), smtp_port: port, smtp_user: smtpUser, smtp_password: String(settings.smtp_password || ''), smtp_from: String(settings.smtp_from || '') }, 'SMTP邮件配置保存成功', 'SMTP邮件配置保存失败')
+      await persist({
+        smtp_server: String(settings.smtp_server || ''),
+        smtp_port: port,
+        smtp_user: smtpUser,
+        smtp_password: String(settings.smtp_password || ''),
+        smtp_from: String(settings.smtp_from || ''),
+      }, '发件人设置保存成功', '发件人设置保存失败')
     })
   }, [addToast, getSettings, persist, run])
 
