@@ -18,8 +18,9 @@ dependencies = [
     "python-jose[cryptography]>=3.3.0",
     "passlib[bcrypt]>=1.7.4",
     "bcrypt>=4.0.0",
-    "playwright",
-    "patchright>=1.61.0",
+    # Keep both engines on the same bundled Chromium revision (1248).
+    "playwright==1.64.1",
+    "patchright==1.64.4",
     "loguru>=0.7.2",
     "httpx[socks]>=0.26.0",
     "redis==6.2.0",

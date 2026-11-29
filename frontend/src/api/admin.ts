@@ -1,4 +1,5 @@
 import { del, get, post, put } from '@/utils/request'
+import { ApiBusinessError } from '@/utils/apiError'
 import type { ApiResponse, User, UserRole, UserStatus } from '@/types'
 
 // API前缀
@@ -20,6 +21,13 @@ export interface AdminUserApiItem {
   card_count?: number
   balance?: string | null
   expire_at?: string | null
+  created_at?: string | null
+  last_login_at?: string | null
+}
+
+export interface UserRoleOption {
+  value: UserRole
+  label: string
 }
 
 export interface CreateAdminUserPayload {
@@ -57,10 +65,12 @@ const mapAdminUser = (user: AdminUserApiItem): User => ({
   account_limit: user.account_limit,
   balance: user.balance,
   expire_at: user.expire_at,
+  created_at: user.created_at,
+  last_login_at: user.last_login_at,
 })
 
 // 获取用户列表
-export const getUsers = async (params?: { page?: number; pageSize?: number; username?: string }): Promise<{ success: boolean; data?: User[]; total?: number; message?: string }> => {
+export const getUsers = async (params?: { page?: number; pageSize?: number; username?: string; role?: UserRole | '' }): Promise<{ success: boolean; data?: User[]; total?: number; roles?: UserRoleOption[]; message?: string }> => {
   const query = new URLSearchParams()
   const page = params?.page || 1
   const pageSize = params?.pageSize || 20
@@ -72,13 +82,16 @@ export const getUsers = async (params?: { page?: number; pageSize?: number; user
   if (username) {
     query.set('username', username)
   }
+  if (params?.role) {
+    query.set('role', params.role)
+  }
 
-  const result = await get<{ success: boolean; message?: string; users?: AdminUserApiItem[]; total?: number }>(`${ADMIN_PREFIX}/users?${query.toString()}`)
+  const result = await get<{ success: boolean; message?: string; users?: AdminUserApiItem[]; total?: number; roles?: UserRoleOption[] }>(`${ADMIN_PREFIX}/users?${query.toString()}`)
   if (!result.success) {
     return { success: false, data: [], total: result.total, message: result.message }
   }
   const users: User[] = (result.users || []).map(mapAdminUser)
-  return { success: true, data: users, total: result.total, message: result.message }
+  return { success: true, data: users, total: result.total, roles: result.roles, message: result.message }
 }
 
 export const addUser = (payload: CreateAdminUserPayload): Promise<ApiResponse<{ user: AdminUserApiItem }>> => {
@@ -402,7 +415,8 @@ export interface AdminStats {
   today_reply_count: number
   yesterday_reply_count: number
   active_cookies: number
-  online_cookies: number  // 真实 WebSocket 在线账号数
+  online_cookies: number | null  // 查询失败时保留未知状态
+  online_cookies_message?: string
   password_configured: number  // 已配置账号密码数
   current_user_account_limit: number | null
   current_user_used_account_count: number
@@ -419,25 +433,18 @@ export interface TodayStats {
   today_agent_orders: number
 }
 
-// 获取管理员统计数据
-export const getAdminStats = async (): Promise<{ success: boolean; data?: AdminStats }> => {
-  try {
-    const data = await get<AdminStats & { success: boolean }>(`${ADMIN_PREFIX}/stats`)
-    return { success: true, data }
-  } catch {
-    return { success: false }
+/** 读取现有扁平统计响应，空响应或业务失败统一交给调用方展示。 */
+async function getDashboardStats<T>(path: string, fallback: string): Promise<T> {
+  const response = await get<(T & Pick<ApiResponse, 'success' | 'message' | 'code'>) | null>(`${ADMIN_PREFIX}${path}`)
+  if (response?.success !== true) {
+    throw new ApiBusinessError(response?.message || fallback, response?.code)
   }
+  return response
 }
 
-// 获取今日统计数据（管理员专用）
-export const getTodayStats = async (): Promise<{ success: boolean; data?: TodayStats }> => {
-  try {
-    const data = await get<TodayStats & { success: boolean }>(`${ADMIN_PREFIX}/stats/today`)
-    return { success: true, data }
-  } catch {
-    return { success: false }
-  }
-}
+export const getAdminStats = () => getDashboardStats<AdminStats>('/stats', '加载管理员统计失败')
+
+export const getTodayStats = () => getDashboardStats<TodayStats>('/stats/today', '加载今日统计失败')
 
 // ========== 人工滑块验证（2A，仅管理员） ==========
 

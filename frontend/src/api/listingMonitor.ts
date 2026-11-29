@@ -34,6 +34,15 @@ export interface ListingMonitorTask {
   price_min?: number | null
   price_max?: number | null
   publish_days?: number | null
+  personal_only: boolean
+  free_shipping_only: boolean
+  region_province?: string | null
+  region_city?: string | null
+  region_district?: string | null
+  include_keywords: string[]
+  exclude_keywords: string[]
+  min_seller_credit_level?: number | null
+  notification_channel_ids: number[]
   interval_minutes: number
   collect_pages: number
   account_ids: string[]
@@ -91,6 +100,15 @@ export interface ListingMonitorTaskSaveParams {
   price_min?: number | null
   price_max?: number | null
   publish_days?: number | null
+  personal_only?: boolean
+  free_shipping_only?: boolean
+  region_province?: string | null
+  region_city?: string | null
+  region_district?: string | null
+  include_keywords?: string[]
+  exclude_keywords?: string[]
+  min_seller_credit_level?: number | null
+  notification_channel_ids?: number[]
   interval_minutes: number
   collect_pages: number
   account_ids: string[]
@@ -278,6 +296,9 @@ export interface ListingMonitorItem {
   seller_avatar?: string | null
   want_count?: string | null
   tags?: string | null
+  is_free_shipping?: boolean | null
+  seller_credit_level?: number | null
+  seller_credit_label?: string | null
   publish_time?: string | null
   target_url?: string | null
   has_detail?: boolean
@@ -341,7 +362,12 @@ export const getListingMonitorItems = (
   if (params?.dmState) searchParams.append('dm_state', params.dmState)
   if (params?.orderState) searchParams.append('order_state', params.orderState)
   if (params?.createdStart) searchParams.append('created_start', params.createdStart)
-  if (params?.createdEnd) searchParams.append('created_end', params.createdEnd)
+  if (params?.createdEnd) {
+    const end = params.createdEnd
+    // 时间选择器精确到分钟，数据库截止条件包含传入的秒。
+    const includesFullMinute = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(end)
+    searchParams.append('created_end', includesFullMinute ? `${end}:59` : end)
+  }
   return get(`${PREFIX}/items?${searchParams.toString()}`)
 }
 

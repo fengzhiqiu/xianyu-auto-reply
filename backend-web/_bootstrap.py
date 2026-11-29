@@ -23,16 +23,20 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 from loguru import logger
 from fastapi.responses import JSONResponse
 
 from app.core.config import get_settings
+from app.core.qrcode_files import STATIC_ROOT, QrcodeStaticFiles
 from app.services.db_backup_log_service import DbBackupLogService
+from app.services.system_setting_service import SystemSettingService
+from common.core.request_origin_log import RequestOriginLoggingMiddleware
 from common.db.error_messages import get_public_database_error_message
 from common.db.init_database import init_database
 from common.db.redis_client import close_redis_client, initialize_redis_client
-from common.db.session import async_session_maker
+from common.db.session import async_engine, async_session_maker
+from common.services.geetest import get_geetest_config
+from common.utils.async_cleanup import complete_before_cancellation
 from common.utils.logging_utils import setup_logging
 from common.utils.network_utils import resolve_listen_host
 
@@ -73,6 +77,7 @@ async def check_database_connection():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """应用生命周期管理"""
+    get_geetest_config()
     logger.info(f"{settings.project_name} 启动中...")
     logger.info(f"服务端口: {settings.service_port}")
     logger.info(f"数据库: {settings.mysql_host}:{settings.mysql_port}/{settings.mysql_database}")
@@ -92,6 +97,8 @@ async def lifespan(app: FastAPI):
     # 初始化数据库（创建表、默认数据等）
     try:
         await init_database()
+        async with async_session_maker() as session:
+            await SystemSettingService(session).ensure_default_settings()
     except Exception:
         logger.exception("数据库初始化失败，服务退出")
         try:
@@ -135,7 +142,7 @@ async def lifespan(app: FastAPI):
     log_retention_sync_task = asyncio.create_task(run_db_log_retention_sync())
     
     # 确保上传目录存在
-    static_path = Path(settings.static_dir)
+    static_path = STATIC_ROOT
     upload_dirs = [
         static_path / "uploads",
         static_path / "uploads" / "face",
@@ -161,46 +168,50 @@ async def lifespan(app: FastAPI):
     else:
         logger.info("已禁用自动启动Goofish定时采集任务（AUTO_START_CRAWL_JOBS=false）")
     
-    yield
-    
-    logger.info(f"{settings.project_name} 关闭中...")
-    
-    # 停止所有在线聊天IM会话
     try:
-        from app.services.chat_new import get_im_session_manager
-        chat_manager = get_im_session_manager()
-        await chat_manager.disconnect_all()
-        logger.info("所有在线聊天IM会话已停止")
-    except Exception as e:
-        logger.error(f"停止在线聊天IM会话失败: {e}")
-    
-    # 停止 Goofish 定时采集任务
-    try:
-        await stop_goofish_crawl_jobs()
-    except Exception as e:
-        logger.error(f"停止 Goofish 定时采集任务失败: {e}")
-    
-    # 关闭HTTP客户端
-    from app.core.http_client import close_http_client
-    await close_http_client()
-    logger.info("HTTP客户端已关闭")
+        yield
+    finally:
+        try:
+            logger.info(f"{settings.project_name} 关闭中...")
 
-    # 关闭复用的 goofish API 连接池
-    from common.services.order_service import close_goofish_connector
-    await close_goofish_connector()
-    logger.info("goofish API 连接池已关闭")
+            # 停止所有在线聊天IM会话
+            try:
+                from app.services.chat_new import get_im_session_manager
+                chat_manager = get_im_session_manager()
+                await chat_manager.disconnect_all()
+                logger.info("所有在线聊天IM会话已停止")
+            except Exception as e:
+                logger.error(f"停止在线聊天IM会话失败: {e}")
 
-    # 先释放Redis客户端，再断开全局连接池
-    try:
-        await close_redis_client()
-    except Exception:
-        logger.exception("关闭Redis连接失败")
+            # 停止 Goofish 定时采集任务
+            try:
+                await stop_goofish_crawl_jobs()
+            except Exception as e:
+                logger.error(f"停止 Goofish 定时采集任务失败: {e}")
 
-    log_retention_sync_task.cancel()
-    try:
-        await log_retention_sync_task
-    except asyncio.CancelledError:
-        pass
+            # 关闭HTTP客户端
+            from app.core.http_client import close_http_client
+            await close_http_client()
+            logger.info("HTTP客户端已关闭")
+
+            # 关闭复用的 goofish API 连接池
+            from common.services.order_service import close_goofish_connector
+            await close_goofish_connector()
+            logger.info("goofish API 连接池已关闭")
+
+            # 先释放Redis客户端，再断开全局连接池
+            try:
+                await close_redis_client()
+            except Exception:
+                logger.exception("关闭Redis连接失败")
+
+            log_retention_sync_task.cancel()
+            try:
+                await log_retention_sync_task
+            except asyncio.CancelledError:
+                pass
+        finally:
+            await complete_before_cancellation(async_engine.dispose(), operation='关闭网页后端数据库引擎')
 
 
 async def start_goofish_crawl_jobs():
@@ -260,12 +271,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(RequestOriginLoggingMiddleware)
 
-# 挂载静态文件目录
-static_path = Path(settings.static_dir)
-if static_path.exists():
-    app.mount("/static", StaticFiles(directory=str(static_path)), name="static")
-    logger.info(f"静态文件路径已挂载: /static -> {static_path.absolute()}")
+# 静态资源和二维码上传使用同一个配置目录。
+STATIC_ROOT.mkdir(parents=True, exist_ok=True)
+app.mount("/static", QrcodeStaticFiles(directory=str(STATIC_ROOT)), name="static")
+logger.info("静态文件路径已挂载: /static -> {}", STATIC_ROOT)
 
 
 # 挂载API路由
@@ -421,6 +432,7 @@ def run_server():
         host=listen_host,
         port=settings.service_port,
         reload=False,
+        proxy_headers=False,
         log_level=settings.log_level.lower(),
         # 保留公共日志工具配置，确保 Uvicorn 日志也进入普通日志和 error.log。
         log_config=None,

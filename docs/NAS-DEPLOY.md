@@ -68,6 +68,8 @@ Open `http://NAS_LAN_IP:9000`. The default upstream administrator is `admin` / `
 
 Only port 9000 is published. The API, WebSocket, scheduler, MySQL, and Redis remain internal to Docker or the NAS.
 
+The NAS template keeps its LAN frontend port and gives the frontend a stable address on the private application bridge. The backend accepts forwarded client IPs from that frontend address. If the default bridge subnet overlaps an existing network, set both `XIANYU_NETWORK_SUBNET` and `FRONTEND_IPV4_ADDRESS` in `.env`. For an older custom Compose project, configure the actual frontend address as a single-address CIDR in `TRUSTED_PROXY_CIDRS` before upgrading. An existing bridge will need to be recreated if you change its subnet.
+
 ## 4. Persistent application data and updates
 
 The Compose file stores the following in `./data/` beside the Compose file:

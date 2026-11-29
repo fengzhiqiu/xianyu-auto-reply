@@ -20,7 +20,7 @@ import warnings
 from contextlib import asynccontextmanager, contextmanager
 
 from loguru import logger
-from sqlalchemy import text
+from sqlalchemy import func, insert, select, text
 from sqlalchemy.exc import IntegrityError, SAWarning
 
 from common.db.default_publish_addresses import (
@@ -33,7 +33,19 @@ from common.db.scheduled_publish_rule_schema import ensure_scheduled_publish_rul
 from common.db.payment_schema import ensure_payment_schema
 from common.db.item_query_indexes import ensure_item_query_indexes
 from common.db.api_keyword_schema import ensure_api_keyword_schema
+from common.db.user_role_dictionary import ensure_user_role_dictionary
+from common.db.notification_schema import ensure_notification_schema
+from common.db.card_schema import ensure_card_schema
+from common.db.auth_security_schema import ensure_auth_security_schema
+from common.db.registration_log_schema import ensure_registration_log_schema
+from common.db.query_indexes import ensure_query_indexes
 from common.db.session import async_engine, async_session_maker
+from common.db.query_conditions import not_deleted
+from common.models.card import Card
+from common.models.card_item_relation import CardItemRelation
+from common.models.listing_monitor_item import LISTING_MONITOR_ITEM_QUERY_INDEXES, ListingMonitorItem
+from common.models.risk_control_log import RISK_LOG_CREATED_INDEX, XYRiskControlLog
+from common.services.notification_types import NOTIFICATION_TYPE_DICTIONARY
 from common.utils.time_utils import get_beijing_now_naive
 from common.utils.security import generate_secret_key, get_password_hash
 
@@ -563,6 +575,7 @@ class DatabaseInitializer:
                 `key` VARCHAR(120) PRIMARY KEY COMMENT '设置键',
                 value TEXT NOT NULL COMMENT '设置值',
                 description TEXT COMMENT '设置描述',
+                `group` VARCHAR(32) DEFAULT NULL COMMENT '设置分组',
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='系统设置表';
         """,
@@ -714,6 +727,7 @@ class DatabaseInitializer:
                 type VARCHAR(50) NOT NULL COMMENT '卡券类型(api/text/data/image)',
                 description TEXT COMMENT '卡券描述',
                 enabled TINYINT(1) DEFAULT 1 COMMENT '是否启用',
+                is_deleted TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否已软删除',
                 delay_seconds INT DEFAULT 0 COMMENT '延迟秒数',
                 use_no_logistics_form TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否通过无需邮寄表单发货',
                 delivery_count INT DEFAULT 0 COMMENT '发货次数',
@@ -818,7 +832,8 @@ class DatabaseInitializer:
                 INDEX idx_rcl_account_status (account_id, processing_status),
                 INDEX idx_rcl_identifier_status_created (account_identifier, processing_status, created_at),
                 INDEX idx_rcl_status_event (processing_status, event_type),
-                INDEX idx_rcl_owner_created (owner_id, created_at)
+                INDEX idx_rcl_owner_created (owner_id, created_at),
+                INDEX idx_rcl_created_id (created_at, id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='风控日志表';
         """,
 
@@ -906,6 +921,7 @@ class DatabaseInitializer:
                 channel_type VARCHAR(32) NOT NULL COMMENT '渠道类型',
                 config JSON COMMENT '渠道配置',
                 enabled TINYINT(1) DEFAULT 1 COMMENT '是否启用',
+                is_deleted TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否删除：0-正常，1-已删除',
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
                 INDEX idx_owner_id (owner_id),
@@ -922,11 +938,15 @@ class DatabaseInitializer:
                 account_identifier VARCHAR(80) NOT NULL COMMENT '账号标识',
                 channel_id BIGINT NOT NULL COMMENT '渠道ID',
                 enabled TINYINT(1) DEFAULT 1 COMMENT '是否启用',
+                notify_types VARCHAR(64) NOT NULL DEFAULT 'chat,delivery,account,monitor' COMMENT '订阅的通知类型，逗号分隔',
+                is_deleted TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否删除：0-正常，1-已删除',
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
                 INDEX idx_owner_id (owner_id),
                 INDEX idx_account_pk (account_pk),
-                INDEX idx_channel_id (channel_id)
+                INDEX idx_channel_id (channel_id),
+                INDEX idx_msg_notify_owner_account_channel_deleted
+                    (owner_id, account_pk, channel_id, is_deleted, enabled, id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='消息通知表';
         """,
 
@@ -1293,6 +1313,7 @@ class DatabaseInitializer:
                 item_id VARCHAR(64) NOT NULL COMMENT '商品ID',
                 source VARCHAR(20) DEFAULT 'own' COMMENT '卡券来源：own-自有，dock_l1-一级对接，dock_l2-二级对接',
                 dock_record_id BIGINT NOT NULL DEFAULT 0 COMMENT '对接记录ID（对接卡券时关联，0表示自有卡券）',
+                is_deleted TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否已软删除',
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
                 INDEX idx_user_id (user_id),
@@ -1738,6 +1759,15 @@ class DatabaseInitializer:
                 price_min DECIMAL(12,2) DEFAULT NULL COMMENT '商品价格区间最低值',
                 price_max DECIMAL(12,2) DEFAULT NULL COMMENT '商品价格区间最高值',
                 publish_days INT DEFAULT NULL COMMENT '上新天数筛选（searchFilter 的 publishDays，单位天，NULL/0=不限）',
+                personal_only TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否仅采集个人卖家',
+                free_shipping_only TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否仅采集包邮商品',
+                region_province VARCHAR(50) DEFAULT NULL COMMENT '地区筛选：省份',
+                region_city VARCHAR(50) DEFAULT NULL COMMENT '地区筛选：城市',
+                region_district VARCHAR(50) DEFAULT NULL COMMENT '地区筛选：区县',
+                include_keywords JSON DEFAULT NULL COMMENT '商品标题/标签必须包含的关键词',
+                exclude_keywords JSON DEFAULT NULL COMMENT '商品标题/标签需排除的关键词',
+                min_seller_credit_level INT DEFAULT NULL COMMENT '最低卖家信用等级（1~5）',
+                notification_channel_ids JSON DEFAULT NULL COMMENT '匹配新商品时推送的通知渠道ID列表',
                 interval_minutes INT NOT NULL DEFAULT 5 COMMENT '任务执行间隔（分钟）',
                 collect_pages INT NOT NULL DEFAULT 1 COMMENT '每次采集页数',
                 proxy_url VARCHAR(255) DEFAULT NULL COMMENT '代理API地址（GET返回IP:PORT列表，取一个作HTTP代理；空=不使用代理）',
@@ -1778,6 +1808,9 @@ class DatabaseInitializer:
                 seller_avatar VARCHAR(1000) DEFAULT NULL COMMENT '卖家头像URL',
                 want_count VARCHAR(32) DEFAULT NULL COMMENT '想要数（从营销标签解析的真实想要人数）',
                 tags VARCHAR(500) DEFAULT NULL COMMENT '商品营销标签（逗号分隔，如：4天内上新,235人想要）',
+                is_free_shipping TINYINT(1) DEFAULT NULL COMMENT '是否包邮（NULL=未知）',
+                seller_credit_level INT DEFAULT NULL COMMENT '卖家信用等级（1~5）',
+                seller_credit_label VARCHAR(50) DEFAULT NULL COMMENT '卖家信用等级文本',
                 publish_time DATETIME DEFAULT NULL COMMENT '商品发布时间',
                 target_url VARCHAR(1000) DEFAULT NULL COMMENT '商品详情跳转URL',
                 raw_json TEXT DEFAULT NULL COMMENT '商品原始数据（搜索结果项JSON，兜底）',
@@ -1810,6 +1843,8 @@ class DatabaseInitializer:
                 INDEX idx_lmi_order_pending (is_ordered, order_attempts),
                 INDEX idx_lmi_item_ordered (item_id, is_ordered),
                 INDEX idx_lmi_owner_publish (owner_id, publish_time),
+                INDEX idx_lmi_publish_created (publish_time, id, created_at),
+                INDEX idx_lmi_owner_created_publish_id (owner_id, created_at, publish_time, id),
                 INDEX idx_lmi_owner_order_pending (owner_id, is_ordered, created_at, order_attempts),
                 INDEX idx_lmi_owner_task_created (owner_id, monitor_task_id, created_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='商品监控采集商品信息表';
@@ -2102,6 +2137,15 @@ class DatabaseInitializer:
             ("dm_batch_size", "INT NOT NULL DEFAULT 5 COMMENT '每次定时私信任务最多处理条数'", "dm_content"),
             ("order_batch_size", "INT NOT NULL DEFAULT 5 COMMENT '每次定时下单任务最多处理条数'", "dm_batch_size"),
             ("publish_days", "INT DEFAULT NULL COMMENT '上新天数筛选（searchFilter 的 publishDays，单位天，NULL/0=不限）'", "price_max"),
+            ("personal_only", "TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否仅采集个人卖家'", "publish_days"),
+            ("free_shipping_only", "TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否仅采集包邮商品'", "personal_only"),
+            ("region_province", "VARCHAR(50) DEFAULT NULL COMMENT '地区筛选：省份'", "free_shipping_only"),
+            ("region_city", "VARCHAR(50) DEFAULT NULL COMMENT '地区筛选：城市'", "region_province"),
+            ("region_district", "VARCHAR(50) DEFAULT NULL COMMENT '地区筛选：区县'", "region_city"),
+            ("include_keywords", "JSON DEFAULT NULL COMMENT '商品标题/标签必须包含的关键词'", "region_district"),
+            ("exclude_keywords", "JSON DEFAULT NULL COMMENT '商品标题/标签需排除的关键词'", "include_keywords"),
+            ("min_seller_credit_level", "INT DEFAULT NULL COMMENT '最低卖家信用等级（1~5）'", "exclude_keywords"),
+            ("notification_channel_ids", "JSON DEFAULT NULL COMMENT '匹配新商品时推送的通知渠道ID列表'", "min_seller_credit_level"),
             ("proxy_url", "VARCHAR(255) DEFAULT NULL COMMENT '代理API地址（GET返回IP:PORT列表，取一个作HTTP代理；空=不使用代理）'", "collect_pages"),
             ("direct_order", "TINYINT(1) NOT NULL DEFAULT 0 COMMENT '采集后是否直接下单（开启则新采集商品立即用下单账号下单后再入库）'", "order_batch_size"),
         ],
@@ -2130,6 +2174,9 @@ class DatabaseInitializer:
             ("seller_fill_fail_reason", "VARCHAR(500) DEFAULT NULL COMMENT '卖家ID补全失败原因（明确业务失败的原文）'", "seller_fill_status"),
             ("seller_avatar", "VARCHAR(1000) DEFAULT NULL COMMENT '卖家头像URL'", "seller_nick"),
             ("tags", "VARCHAR(500) DEFAULT NULL COMMENT '商品营销标签（逗号分隔，如：4天内上新,235人想要）'", "want_count"),
+            ("is_free_shipping", "TINYINT(1) DEFAULT NULL COMMENT '是否包邮（NULL=未知）'", "tags"),
+            ("seller_credit_level", "INT DEFAULT NULL COMMENT '卖家信用等级（1~5）'", "is_free_shipping"),
+            ("seller_credit_label", "VARCHAR(50) DEFAULT NULL COMMENT '卖家信用等级文本'", "seller_credit_level"),
         ],
         "xy_order_fallback_accounts": [
             ("category_id", "BIGINT DEFAULT NULL COMMENT '所属分类ID（NULL=未分类全局兜底）'", "owner_id"),
@@ -2296,8 +2343,24 @@ class DatabaseInitializer:
                     # 1. 创建所有表
                     await self.create_all_tables()
 
+                    # 安全配置按分组管理；只补字段、缺失配置和迁移分组，保留已有键值。
+                    async with ddl_connection() as conn:
+                        await ensure_auth_security_schema(conn)
+
+                    # 卡券读写均依赖软删除字段；补齐失败必须阻止启动。
+                    async with ddl_connection() as conn:
+                        await ensure_card_schema(conn)
+
+                    # 通知查询依赖这些字段；缺失时必须阻止启动，避免通知静默中断。
+                    async with ddl_connection() as conn:
+                        await ensure_notification_schema(conn)
+
                     # 1.1 初始化所有枚举数据字典
                     await self.init_data_dictionaries()
+
+                    # 注册日志与注册验证码邮件审计依赖长文本字段、索引和中文字典。
+                    async with ddl_connection() as conn:
+                        await ensure_registration_log_schema(conn)
 
                     # 首页广告类型与支付关联独立迁移，只追加字段及初始化项。
                     async with ddl_connection() as conn:
@@ -2315,9 +2378,15 @@ class DatabaseInitializer:
                     async with ddl_connection() as conn:
                         await ensure_scheduled_publish_rule_schema(conn)
 
-                    # 商品管理与卡券待选商品索引统一自检，只补齐缺失索引。
+                    # 商品、采集商品和风控日志查询索引在同一个启动锁下补齐。
                     async with ddl_connection() as conn:
                         await ensure_item_query_indexes(conn)
+                        await ensure_query_indexes(
+                            conn, ListingMonitorItem.__table__, LISTING_MONITOR_ITEM_QUERY_INDEXES, label="采集商品查询",
+                        )
+                        await ensure_query_indexes(
+                            conn, XYRiskControlLog.__table__, (RISK_LOG_CREATED_INDEX,), label="风控日志查询",
+                        )
 
                     # API关键词配置供自动回复执行，表结构与中文字典统一幂等补齐。
                     async with ddl_connection() as conn:
@@ -2398,6 +2467,7 @@ class DatabaseInitializer:
             ("email_trigger_operation", "register_verification_code", "注册验证码", 10),
             ("email_trigger_operation", "reset_password_verification_code", "找回密码验证码", 20),
             ("email_trigger_operation", "email_login_verification_code", "邮箱验证码登录", 30),
+            ("email_trigger_operation", "verification_code_request", "验证码请求参数拒绝", 35),
             ("email_trigger_operation", "test_email", "测试邮件", 40),
             ("email_trigger_operation", "withdraw_notification", "提现通知邮件", 50),
             ("email_trigger_operation", "notification_channel_test", "通知渠道测试邮件", 60),
@@ -2421,8 +2491,14 @@ class DatabaseInitializer:
             ("payment_target_kind", "qrcode", "二维码", 10),
             ("payment_target_kind", "payurl", "支付链接", 20),
             ("payment_target_kind", "urlscheme", "应用协议链接", 30),
+            # 通知事件类型：网页展示名称和后端允许值统一由字典维护。
+            (NOTIFICATION_TYPE_DICTIONARY, "chat", "聊天消息", 10),
+            (NOTIFICATION_TYPE_DICTIONARY, "delivery", "自动发货", 20),
+            (NOTIFICATION_TYPE_DICTIONARY, "account", "账号状态", 30),
+            (NOTIFICATION_TYPE_DICTIONARY, "monitor", "上新监控", 40),
         )
         async with ddl_connection() as conn:
+            await ensure_user_role_dictionary(conn)
             for dict_type, dict_value, dict_label, sort_order in items:
                 await conn.execute(
                     text(
@@ -4102,23 +4178,19 @@ class DatabaseInitializer:
         """
         try:
             async with async_session_maker() as session:
-                # 检查关联表中已有数据量
+                # 已撤销关联保留墓碑；统计包含软删除记录，避免重启重新导入旧绑定。
                 existing_result = await session.execute(
                     text("SELECT COUNT(*) FROM xy_card_item_relations")
                 )
                 existing = existing_result.scalar()
                 
                 if existing > 0:
-                    logger.debug(f"✓ 卡券商品关联表已有 {existing} 条数据，跳过迁移")
+                    logger.info(f"✓ 卡券商品关联表已有 {existing} 条数据（含软删除），跳过迁移")
                     return
                 
                 # 统计需要迁移的数据量
-                count_result = await session.execute(
-                    text("""
-                        SELECT COUNT(*) FROM xy_cards 
-                        WHERE item_id IS NOT NULL AND item_id != ''
-                    """)
-                )
+                source_conditions = (Card.item_id.is_not(None), Card.item_id != '', not_deleted(Card))
+                count_result = await session.execute(select(func.count()).select_from(Card).where(*source_conditions))
                 total = count_result.scalar()
                 
                 if total == 0:
@@ -4127,12 +4199,11 @@ class DatabaseInitializer:
                 
                 # 首次迁移：从 xy_cards 导入到关联表
                 migrate_result = await session.execute(
-                    text("""
-                        INSERT IGNORE INTO xy_card_item_relations (user_id, card_id, item_id, dock_record_id, created_at, updated_at)
-                        SELECT user_id, id, item_id, 0, NOW(), NOW()
-                        FROM xy_cards
-                        WHERE item_id IS NOT NULL AND item_id != ''
-                    """)
+                    insert(CardItemRelation.__table__).prefix_with('IGNORE', dialect='mysql').from_select(
+                        ['user_id', 'card_id', 'item_id', 'dock_record_id', 'created_at', 'updated_at'],
+                        select(Card.user_id, Card.id, Card.item_id, 0, func.now(), func.now())
+                        .where(*source_conditions), include_defaults=False,
+                    )
                 )
                 await session.commit()
                 

@@ -9,17 +9,8 @@ from loguru import logger
 
 from common.db.compat import db_manager
 from common.utils.notification_template import render_notification_template
-from common.utils.notification_utils import (
-    parse_notification_config,
-    send_bark_notification,
-    send_dingtalk_notification,
-    send_email_notification,
-    send_feishu_notification,
-    send_pushplus_notification,
-    send_telegram_notification,
-    send_webhook_notification,
-    send_wechat_notification,
-)
+from common.utils.notification_utils import parse_notification_config
+from common.utils.notification_dispatch import dispatch_notification
 
 
 class AutoReplyLogsMixin:
@@ -230,6 +221,7 @@ class AutoReplyLogsMixin:
         chat_id: str,
         send_user_id: str,
         text: str,
+        before_send=None,
     ) -> List[Dict[str, Any]]:
         """发送文本消息，支持 ###### 分隔符拆分为多条消息（参照旧框架）
         
@@ -238,6 +230,7 @@ class AutoReplyLogsMixin:
             chat_id: 会话ID
             send_user_id: 接收者用户ID
             text: 消息内容
+            before_send: 可选异步检查，每段实际发送前执行；失败停止后续发送。
         """
         send_results: List[Dict[str, Any]] = []
          
@@ -247,6 +240,8 @@ class AutoReplyLogsMixin:
             logger.info(f"【{self.cookie_id}】检测到分隔符，拆分为 {len(messages)} 条消息")
              
             for i, msg in enumerate(messages):
+                if before_send is not None:
+                    await before_send()
                 result = await self.xianyu_instance.send_msg(
                     websocket=websocket,
                     chat_id=chat_id,
@@ -261,6 +256,8 @@ class AutoReplyLogsMixin:
                     await asyncio.sleep(0.5)
         else:
             # 单条消息直接发送
+            if before_send is not None:
+                await before_send()
             result = await self.xianyu_instance.send_msg(
                 websocket=websocket,
                 chat_id=chat_id,
@@ -294,7 +291,8 @@ class AutoReplyLogsMixin:
         try:
             
             # 获取账号的通知配置(使用get_account_notifications方法)
-            notifications = db_manager.get_account_notifications(self.cookie_id)
+            # 这里只发聊天消息，必须带上类型，否则只订阅「账号状态」的渠道也会被聊天刷屏
+            notifications = db_manager.get_account_notifications(self.cookie_id, notify_type='chat')
             if not notifications:
                 logger.info(f"【{self.cookie_id}】未配置消息通知，跳过通知发送")
                 return
@@ -349,25 +347,8 @@ class AutoReplyLogsMixin:
                         notification_content,
                     )
                     
-                    if channel_type in ('dingtalk', 'ding_talk'):
-                        await send_dingtalk_notification(config_data, channel_message)
-                    elif channel_type in ('feishu', 'lark'):
-                        await send_feishu_notification(config_data, channel_message)
-                    elif channel_type == 'bark':
-                        await send_bark_notification(config_data, channel_message)
-                    elif channel_type == 'email':
-                        await send_email_notification(config_data, channel_message)
-                    elif channel_type == 'webhook':
-                        await send_webhook_notification(config_data, channel_message)
-                    elif channel_type in ('wechat', 'wechat_work'):
-                        await send_wechat_notification(config_data, channel_message)
-                    elif channel_type == 'telegram':
-                        await send_telegram_notification(config_data, channel_message)
-                    elif channel_type == 'pushplus':
-                        await send_pushplus_notification(config_data, channel_message)
-                    else:
-                        logger.warning(f"【{self.cookie_id}】不支持的通知渠道类型: {channel_type}")
-                        
+                    await dispatch_notification(channel_type, config_data, channel_message)
+
                 except Exception as e:
                     logger.error(f"【{self.cookie_id}】发送{channel_type}通知失败: {e}")
                     

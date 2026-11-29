@@ -1,7 +1,7 @@
 /** 邮件与联系方式设置 Tab。 */
 import { useRef } from 'react'
 import { Copy, Heart, Mail, MessageCircle, Save, Upload, Users } from 'lucide-react'
-import { ButtonLoading } from '@/components/common/Loading'
+import { ButtonLoading, Loading } from '@/components/common/Loading'
 import { PasswordInput } from '@/components/common/PasswordInput'
 import { copyToClipboard } from '@/utils/clipboard'
 import { useUIStore } from '@/store/uiStore'
@@ -40,8 +40,9 @@ export function ContactSettingsTab({
   const { addToast } = useUIStore()
   return (
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-      <div className="vben-card">
-        <div className="vben-card-header"><h2 className="vben-card-title"><Mail className="h-4 w-4" />SMTP邮件配置</h2></div>
+      <div className="vben-card relative" aria-busy={smtpSaving}>
+        {smtpSaving && <div role="status" className="absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-white/80 dark:bg-slate-900/80"><Loading text="正在保存发件人设置…" /></div>}
+        <div className="vben-card-header"><h2 className="vben-card-title"><Mail className="h-4 w-4" />发件人设置</h2></div>
         <div className="vben-card-body space-y-4">
           <p className="text-sm text-slate-500 dark:text-slate-400">配置SMTP服务器用于发送注册验证码等邮件通知</p>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -77,7 +78,7 @@ export function ContactSettingsTab({
           <button type="button" onClick={onOpenTestEmail} className="btn-ios-secondary">发送测试邮件</button>
           <div className="flex justify-end border-t border-slate-100 pt-4 dark:border-slate-700">
             <button type="button" onClick={onSmtpSave} disabled={smtpSaving} className="btn-ios-primary">
-              {smtpSaving ? <ButtonLoading /> : <Save className="h-4 w-4" />}保存邮件配置
+              {smtpSaving ? <ButtonLoading /> : <Save className="h-4 w-4" />}保存发件人设置
             </button>
           </div>
         </div>
@@ -86,7 +87,7 @@ export function ContactSettingsTab({
       <div className="vben-card">
         <div className="vben-card-header"><h2 className="vben-card-title"><MessageCircle className="h-4 w-4" />群二维码管理</h2></div>
         <div className="vben-card-body">
-          <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">上传的二维码将显示在“关于”页面</p>
+          <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">上传成功即生效，无需另行保存。</p>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 2xl:grid-cols-5">
             {QRCODE_ITEMS.map((item) => <QrcodeItem key={item.type} {...item} imageUrl={qrcodeUrls[item.type]} uploading={qrcodeUploading[item.type]} onUpload={(file) => onUploadQrcode(item.type, file)} />)}
           </div>
