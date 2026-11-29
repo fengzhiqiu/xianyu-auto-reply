@@ -5,6 +5,11 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      reuse_python_runtime:
+        description: Reuse the pinned Python runtime for this code-only NAS release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,15 +30,23 @@ jobs:
           - image: xianyu-frontend
             dockerfile: docker/frontend/Dockerfile
           - image: xianyu-backend-web
+            service: backend-web
             dockerfile: backend-web/Dockerfile
+            runtime_digest: sha256:35bcff12a46fae9cd1264fc26ee7725d554cdb7176641031fe97292852fae4dd
           - image: xianyu-websocket
+            service: websocket
             dockerfile: websocket/Dockerfile
+            runtime_digest: sha256:6c2af52075843789075b57c1bd975b9a2760d7f5bf84abf03d0190ba0554aa7c
           - image: xianyu-scheduler
+            service: scheduler
             dockerfile: scheduler/Dockerfile
+            runtime_digest: sha256:ee598effb105e503460d8855f56b664c175940612db6ce2a18aca9c4686f3906
 
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -63,11 +76,25 @@ jobs:
             type=sha,prefix=sha-
             type=raw,value=latest,enable={{is_default_branch}}
 
+      - name: Verify compatibility with the pinned Python runtime
+        if: inputs.reuse_python_runtime && matrix.runtime_digest
+        env:
+          BASE_REVISION: 295cf0c7ad948ac3f40897328d66748a8eff81db
+        run: |
+          git merge-base --is-ancestor "$BASE_REVISION" HEAD
+          git diff --name-status --no-renames "$BASE_REVISION" HEAD -- common backend-web websocket scheduler launcher | awk '
+            $1 == "D" || $2 !~ /[.]py$/ { print "Incompatible runtime change: " $0; failed = 1 }
+            END { exit failed }
+          '
+
       - name: Build and push image
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: ${{ matrix.dockerfile }}
+          file: ${{ inputs.reuse_python_runtime && matrix.runtime_digest && 'docker/python-runtime-release.Dockerfile' || matrix.dockerfile }}
+          build-args: |
+            BASE_IMAGE=${{ steps.image.outputs.name }}@${{ matrix.runtime_digest }}
+            SERVICE=${{ matrix.service }}
           push: true
           # NAS is assumed to be x86_64. For ARM NAS support, use:
           # linux/amd64,linux/arm64 (and add docker/setup-qemu-action@v3).
