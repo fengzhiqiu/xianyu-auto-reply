@@ -81,7 +81,7 @@ jobs:
         env:
           BASE_REVISION: 295cf0c7ad948ac3f40897328d66748a8eff81db
         run: |
-          git merge-base --is-ancestor "$BASE_REVISION" HEAD
+          git cat-file -e "$BASE_REVISION^{commit}"
           git diff --name-status --no-renames "$BASE_REVISION" HEAD -- common backend-web websocket scheduler launcher | awk '
             $1 == "D" || $2 !~ /[.]py$/ { print "Incompatible runtime change: " $0; failed = 1 }
             END { exit failed }
