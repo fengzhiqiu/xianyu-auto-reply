@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
+from common.schemas.ai_protection import AIProtectionSettings
 
 
 class AIReplySettings(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
     
+    protection: AIProtectionSettings = Field(default_factory=AIProtectionSettings)
     ai_enabled: bool = False
     provider_type: str = "openai_compatible"
     model_name: str = "qwen-plus"
@@ -25,6 +27,7 @@ class AIReplySettings(BaseModel):
 class AIReplySettingsUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
+    protection: dict | None = None
     ai_enabled: bool | None = None
     provider_type: str | None = None
     model_name: str | None = None

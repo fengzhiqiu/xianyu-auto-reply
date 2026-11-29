@@ -19,7 +19,9 @@ After the first run, in GitHub open each package's **Package settings** and make
 docker login ghcr.io
 ```
 
-For production, release a tag and use that immutable tag in `IMAGE_TAG`; do not continuously deploy `latest`.
+For this branch, use `GHCR_OWNER=fengzhiqiu` and `IMAGE_TAG=sha-2b4be34` to reinstall the image set verified on the NAS. See the [successful GHCR build](https://github.com/fengzhiqiu/xianyu-auto-reply/actions/runs/46212585649). This image set includes the AI context and rate limits, the same-item purchase check, and the stock and availability sync. The default-branch `latest` tag is a separate image set.
+
+When rebuilding an existing NAS installation, preserve its MySQL database and existing application data and settings. The released images contain the application code, so discard old Compose mounts that replace Python source files or the frontend document root. Keep persistent mounts for data such as browser state, uploads, backups, and logs.
 
 > This workflow builds `linux/amd64`, suitable for Intel/AMD NAS models. ARM NAS support requires testing the Dockerfiles first; then add `docker/setup-qemu-action@v3` and change `platforms` to `linux/amd64,linux/arm64`.
 

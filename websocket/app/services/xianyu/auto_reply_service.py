@@ -174,6 +174,8 @@ class AutoReplyService(
                 ai_reply = await self.get_ai_reply(
                     session, send_user_name, send_user_id, send_message, item_id, chat_id
                 )
+                if ai_reply == "EMPTY_REPLY":
+                    return None
                 if ai_reply:
                     return ai_reply
                 

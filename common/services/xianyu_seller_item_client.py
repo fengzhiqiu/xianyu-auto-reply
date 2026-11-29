@@ -106,11 +106,26 @@ class SellerItemInfoManager:
             return {"success": False, "error": error_msg, "message": error_msg}
 
         # mtop 原始返回：res.data.data.itemSearchResponseList
-        biz = ((response.get("res") or {}).get("data") or {}).get("data") or {}
-        item_list = biz.get("itemSearchResponseList") or []
+        payload = (response.get("res") or {}).get("data")
+        biz = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(biz, dict):
+            return {"success": False, "message": "鱼小铺商品列表返回异常"}
 
-        items_list = [self._map_item(raw) for raw in item_list if isinstance(raw, dict)]
-        has_more = bool(biz.get("hasNextPage"))
+        item_list = biz.get("itemSearchResponseList")
+        next_page = str(biz.get("hasNextPage")).strip().lower()
+        if (
+            not isinstance(item_list, list)
+            or any(not isinstance(raw, dict) or not raw.get("itemId") for raw in item_list)
+        ):
+            return {"success": False, "message": "鱼小铺商品列表不完整"}
+        items_list = [self._map_item(raw) for raw in item_list]
+        if next_page in {"true", "1"}:
+            has_more = True
+        elif next_page in {"false", "0"}:
+            has_more = False
+        else:
+            # Missing pagination metadata is not proof of a complete snapshot.
+            has_more = None
 
         logger.info(
             f"【{self.account_id}】卖家平台第 {page_number} 页获取到 {len(items_list)} 个商品，"

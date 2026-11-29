@@ -1,3 +1,4 @@
+import type { AIProtectionConfig } from '@/pages/accounts/AIProtectionFields'
 import { get, post, put, del } from '@/utils/request'
 import type { AccountDetail, ApiResponse } from '@/types'
 
@@ -471,6 +472,7 @@ export const AI_PROVIDER_OPTIONS: { value: AIProviderType; label: string; descri
 
 // AI 回复设置接口 - 与后端 AIReplySettings 模型对应
 export interface AIReplySettings {
+  protection?: AIProtectionConfig
   ai_enabled: boolean
   provider_type?: AIProviderType
   model_name?: string
@@ -519,6 +521,7 @@ export const updateAIReplySettings = (cookieId: string, settings: Partial<AIRepl
   if (settings.max_discount_percent !== undefined) payload.max_discount_percent = settings.max_discount_percent
   if (settings.max_discount_amount !== undefined) payload.max_discount_amount = settings.max_discount_amount
   if (settings.max_bargain_rounds !== undefined) payload.max_bargain_rounds = settings.max_bargain_rounds
+  if (settings.protection !== undefined) payload.protection = settings.protection
   if (settings.custom_prompts !== undefined) payload.custom_prompts = settings.custom_prompts
   if (settings.ai_time_range_start !== undefined) payload.ai_time_range_start = settings.ai_time_range_start
   if (settings.ai_time_range_end !== undefined) payload.ai_time_range_end = settings.ai_time_range_end

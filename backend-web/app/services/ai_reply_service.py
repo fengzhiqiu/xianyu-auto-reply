@@ -9,6 +9,7 @@ AI回复设置服务
 from __future__ import annotations
 
 from sqlalchemy import select, update
+from common.schemas.ai_protection import protection_settings
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.services.ai_provider_service import (
@@ -23,6 +24,7 @@ from common.services.ai_provider_service import (
 from common.models.xy_account import XYAccount
 
 DEFAULT_AI_SETTINGS = {
+    "protection": protection_settings(),
     "ai_enabled": False,
     "provider_type": DEFAULT_AI_PROVIDER_TYPE,
     "model_name": "qwen-plus",
@@ -71,6 +73,7 @@ class AIReplySettingsService:
         payload["manual_reply_ai_pause_minutes"] = max(
             1, min(1440, int(payload.get("manual_reply_ai_pause_minutes", 10) or 10))
         )
+        payload["protection"] = protection_settings(payload.get("protection"))
         return payload
 
     async def get_settings(self, account: XYAccount) -> dict:
@@ -82,6 +85,8 @@ class AIReplySettingsService:
         
         # 只更新payload中明确提供的字段
         merged = existing.copy()
+        if "protection" in payload and payload["protection"] is not None:
+            merged["protection"] = protection_settings({**merged.get("protection", {}), **payload["protection"]})
         if "ai_enabled" in payload:
             merged["ai_enabled"] = bool(payload.get("ai_enabled"))
         elif "enabled" in payload:

@@ -432,6 +432,11 @@ class ItemService:
         normalized_required_title_keyword = str(required_title_keyword or "").strip()
 
         manager = await self._resolve_item_fetch_manager(account)
+        from common.services.xianyu_seller_item_client import SellerItemInfoManager
+
+        seller_list = isinstance(manager, SellerItemInfoManager)
+        complete_seller_list = seller_list and max_pages is None
+        seen_item_ids: set[str] = set()
         fetched_items: list[dict] = []
         total_saved_count = 0
         fetched_pages = 0
@@ -455,11 +460,18 @@ class ItemService:
 
                 items = result.get("items") or []
                 if not items:
+                    if seller_list and result.get("has_more") is True:
+                        return {"success": False, "message": "鱼小铺返回空页但仍有后续页"}
+                    if complete_seller_list and result.get("has_more") is False:
+                        await self._reconcile_seller_availability(account, seen_item_ids)
                     logger.info(f"账号[{account.account_id}]商品同步第 {page_number} 页无数据，结束获取")
                     break
 
                 valid_items, skipped_count = self._collect_valid_item_entries(items)
                 unique_item_ids = list(dict.fromkeys(item_id for item_id, _ in valid_items))
+                if skipped_count or seen_item_ids.intersection(unique_item_ids) or len(unique_item_ids) != len(items):
+                    complete_seller_list = False
+                seen_item_ids.update(unique_item_ids)
                 existing_map = await self._get_existing_item_map(account, unique_item_ids)
                 page_matches_required_title = (
                     bool(normalized_required_title_keyword)
@@ -498,6 +510,7 @@ class ItemService:
                 # 若有商品被更新（如卖家在闲鱼改价），需继续翻页以免遗漏更早商品的变更。
                 if (
                     stop_when_page_all_existing
+                    and not seller_list
                     and page_all_existing
                     and page_changed_count == 0
                     and (
@@ -508,13 +521,18 @@ class ItemService:
                     logger.info(f"账号[{account.account_id}]商品同步命中整页已存在且无字段变更，停止继续获取后续页面")
                     break
 
-                if len(items) < page_size:
+                if seller_list and result.get("has_more") is False:
+                    if complete_seller_list:
+                        await self._reconcile_seller_availability(account, seen_item_ids)
+                    break
+                if result.get("has_more") is not True and len(items) < page_size:
                     logger.info(f"账号[{account.account_id}]商品同步第 {page_number} 页数量少于页大小，结束获取")
                     break
 
                 page_number += 1
                 await asyncio.sleep(1)
         except Exception as exc:
+            await self.session.rollback()
             return {"success": False, "message": f"获取商品失败: {exc}"}
         finally:
             await manager.close()
@@ -528,6 +546,36 @@ class ItemService:
             "page_size": page_size,
             "saved_count": total_saved_count,
         }
+
+    async def _reconcile_seller_availability(
+        self, account: XYAccount, seen_item_ids: set[str]
+    ) -> None:
+        """A complete seller snapshot establishes availability, but not off-sale stock."""
+        stmt = select(XYCatalogItem).where(
+            XYCatalogItem.owner_id == account.owner_id,
+            XYCatalogItem.account_pk == account.id,
+            XYCatalogItem.item_id.not_in(seen_item_ids),
+        ).with_for_update().execution_options(populate_existing=True)
+        rows = (await self.session.execute(stmt)).scalars().all()
+        for item in rows:
+            metadata = item.metadata_json or {}
+            detail = self._catalog_detail(metadata)
+            if detail.get("source") != "seller" or detail.get("not_in_seller_sale_list"):
+                continue
+            detail["not_in_seller_sale_list"] = True
+            item.metadata_json = {**metadata, "detail": json.dumps(detail, ensure_ascii=False)}
+        await self.session.commit()
+
+    @staticmethod
+    def _catalog_detail(metadata: dict) -> dict:
+        raw = metadata.get("detail")
+        if not isinstance(raw, str):
+            return {}
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
 
     async def fetch_all_items_from_accounts(
         self,
@@ -1180,14 +1228,8 @@ class ItemService:
         metadata = item.metadata_json or {}
         # 从 detail(整块商品JSON) 解析鱼小铺特有字段供界面展示；普通账号无此字段时返回空
         detail_raw = metadata.get("detail")
-        detail_obj: dict = {}
-        if isinstance(detail_raw, str) and detail_raw:
-            try:
-                parsed = json.loads(detail_raw)
-                if isinstance(parsed, dict):
-                    detail_obj = parsed
-            except (ValueError, TypeError):
-                detail_obj = {}
+        detail_obj = self._catalog_detail(metadata)
+        off_sale = detail_obj.get("not_in_seller_sale_list") is True
         return {
             "id": item.id,
             "cookie_id": account_id,
@@ -1199,9 +1241,9 @@ class ItemService:
             "item_category": metadata.get("category"),
             "item_price": item.price,
             # 鱼小铺特有：库存、上架时间、商品状态（普通账号为空，前端显示 -）
-            "item_quantity": detail_obj.get("quantity", ""),
+            "item_quantity": "" if off_sale else detail_obj.get("quantity", ""),
             "item_shelf_time": detail_obj.get("gmt_shelf", ""),
-            "item_status_desc": detail_obj.get("item_status_desc", ""),
+            "item_status_desc": "非在售" if off_sale else detail_obj.get("item_status_desc", ""),
             # 多规格明细：供前端「规格数」列与规格详情弹窗展示
             "item_sku_list": detail_obj.get("idle_item_sku_list") or [],
             "item_sku_count": len(detail_obj.get("idle_item_sku_list") or []),
