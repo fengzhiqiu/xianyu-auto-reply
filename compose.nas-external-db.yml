@@ -12,6 +12,7 @@ services:
       HOST: 0.0.0.0
       BACKEND_WEB_PORT: 8089
       JWT_ALGORITHM: HS256
+      TRUSTED_PROXY_CIDRS: "${TRUSTED_PROXY_CIDRS-127.0.0.1/32,::1/128,${FRONTEND_IPV4_ADDRESS:-172.30.56.10}/32}"
       WEBSOCKET_SERVICE_URL: http://websocket:8090
       SCHEDULER_SERVICE_URL: http://scheduler:8091
       STATIC_DIR: /app/static
@@ -98,7 +99,9 @@ services:
       TZ: ${TZ:-Asia/Shanghai}
     ports:
       - ${FRONTEND_PORT:-9000}:80
-    networks: [xianyu]
+    networks:
+      xianyu:
+        ipv4_address: ${FRONTEND_IPV4_ADDRESS:-172.30.56.10}
     depends_on:
       backend-web:
         condition: service_healthy
@@ -106,3 +109,6 @@ services:
 networks:
   xianyu:
     driver: bridge
+    ipam:
+      config:
+        - subnet: ${XIANYU_NETWORK_SUBNET:-172.30.56.0/24}
