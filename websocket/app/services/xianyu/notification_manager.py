@@ -17,6 +17,7 @@ from common.db.compat import db_manager
 from common.utils.notification_cooldown import get_notification_cooldown
 from common.utils.notification_utils import parse_notification_config
 from common.utils.notification_dispatch import dispatch_notification
+from common.utils.bark_events import send_event
 from common.services.token_api_mode import TOKEN_API_NAMES
 from common.utils.text_utils import safe_str
 from common.utils.notification_template import render_notification_template
@@ -128,7 +129,7 @@ class NotificationManager:
 
     async def send_delivery_failure_notification(self, send_user_name: str, send_user_id: str,
                                                   item_id: str, error_message: str, chat_id: str = None,
-                                                  order_id: str = None):
+                                                  order_id: str = None, *, partial_send: bool = False):
         """发送自动发货结果通知。"""
         try:
             # 检查消息过滤规则（跳过消息通知）
@@ -214,6 +215,7 @@ class NotificationManager:
                     "amount": amount,
                     "quantity": quantity,
                     "result": error_message or "未知",
+                    "partial_send": partial_send,
                 },
             )
 
@@ -397,11 +399,15 @@ class NotificationManager:
             channel_type = notification.get('channel_type')
             channel_config = notification.get('channel_config')
             
-            logger.info(f"📱 通知渠道: {channel_type}, 配置: {channel_config}")
+            logger.info(f"📱 通知渠道: {channel_type}")
 
             try:
                 config_data = parse_notification_config(channel_config)
-                logger.info(f"📱 解析后配置: {config_data}")
+                if channel_type == "bark" and template_type in {"chat", "delivery", "account"}:
+                    success = await send_event(dispatch_notification, notification, config_data,
+                                               template_type, template_context or {})
+                    notification_sent = notification_sent or success
+                    continue
                 channel_message = render_notification_template(
                     config_data,
                     template_type,

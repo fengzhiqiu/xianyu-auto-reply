@@ -1,3 +1,4 @@
+import { BarkSettings } from './BarkSettings'
 import { useState, useEffect } from 'react'
 import type { FormEvent } from 'react'
 import { RefreshCw, X, Loader2 } from 'lucide-react'
@@ -341,11 +342,12 @@ export function NotificationChannels() {
                     {getChannelConfigHint(selectedType)}
                   </p>
                 </div>
+                {selectedType === 'bark' && <BarkSettings value={formConfig} change={setFormConfig} />}
                 <div className="border-t border-slate-200 dark:border-slate-700 pt-4 space-y-4">
                   <div>
                     <p className="input-label">通知正文模板</p>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      预填为系统默认正文；修改后才会保存为自定义模板，留空可恢复系统默认正文。支持英文占位符，例如 {'{{buyer_nick}}'}。
+                      {selectedType === 'bark' ? '聊天、发货和账号提醒默认自动精简，下面的通用模板仅供参考。修改后覆盖精简正文，留空恢复。' : '预填为系统默认正文；修改后才会保存为自定义模板，留空可恢复系统默认正文。'}支持英文占位符，例如 {'{{buyer_nick}}'}。
                     </p>
                   </div>
                   {notifyTypeOptions.map((definition) => {

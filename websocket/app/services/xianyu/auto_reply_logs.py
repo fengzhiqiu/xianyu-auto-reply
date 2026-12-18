@@ -11,6 +11,7 @@ from common.db.compat import db_manager
 from common.utils.notification_template import render_notification_template
 from common.utils.notification_utils import parse_notification_config
 from common.utils.notification_dispatch import dispatch_notification
+from common.utils.bark_events import send_event
 
 
 class AutoReplyLogsMixin:
@@ -340,6 +341,21 @@ class AutoReplyLogsMixin:
                     # 使用公共通知工具函数
                     
                     config_data = parse_notification_config(channel_config)
+                    if channel_type == "bark":
+                        trace = self._reply_trace_var.get() or {}
+                        raw = trace.get("raw_message_json") or {}
+                        envelope = raw.get("1") if isinstance(raw, dict) else None
+                        meta = envelope.get("10") if isinstance(envelope, dict) else None
+                        context = dict(template_context,
+                            system=trace.get("decision_reason") in {"system_message", "auto_delivery_trigger"},
+                            ai_sent=trace.get("reply_strategy") == "ai" and trace.get("process_status") == "success",
+                        )
+                        if isinstance(meta, dict):
+                            context["buyer_nick"] = meta.get("senderNick") or ""
+                        elif context["system"]:
+                            context["buyer_nick"] = ""
+                        await send_event(dispatch_notification, notification, config_data, "chat", context)
+                        continue
                     channel_message = render_notification_template(
                         config_data,
                         "chat",

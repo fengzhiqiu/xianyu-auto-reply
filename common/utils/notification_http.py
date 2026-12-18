@@ -28,6 +28,8 @@ async def _response_succeeded(response, channel: str, field: str, expected: obje
     )
     if ok:
         logger.info("通知发送成功：channel={}", channel)
+    elif channel == "Bark":
+        logger.error("Bark 通知发送失败，HTTP {}", response.status)
     else:
         logger.error(
             "通知发送失败：channel={}, method={}, url={}, request_headers={}, request_body={}, status={}, response_headers={}, response_body={}",
@@ -163,6 +165,9 @@ async def send_bark_notification(config_data: Dict[str, Any], message: str) -> b
             "sound": sound,
             "group": group
         }
+        if config_data.get("_bark_mode") == "passive":
+            data.pop("sound", None)
+            data.update(level="passive", isArchive="1")
         if icon:
             data["icon"] = icon
         if url:
@@ -173,7 +178,7 @@ async def send_bark_notification(config_data: Dict[str, Any], message: str) -> b
                 return await _response_succeeded(response, "Bark", "code", 200, data)
 
     except Exception as e:
-        logger.error(f"📱 发送Bark通知异常: {e}")
+        logger.error("Bark 通知异常：{}", type(e).__name__)
         return False
 
 

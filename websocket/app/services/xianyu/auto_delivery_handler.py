@@ -492,7 +492,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
         )
 
     async def send_delivery_failure_notification(self, send_user_name, send_user_id, item_id, error_message,
-                                                 chat_id, order_id=None):
+                                                 chat_id, order_id=None, *, partial_send=False):
         """发送发货通知 - 直接调用NotificationManager"""
         try:
             from app.services.xianyu.notification_manager import NotificationManager
@@ -503,7 +503,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                 item_id,
                 error_message,
                 chat_id,
-                order_id=order_id,
+                order_id=order_id, partial_send=partial_send,
             )
         except Exception as e:
             logger.error(f"【{self.cookie_id}】发送发货通知失败: {self._safe_str(e)}")
@@ -1940,12 +1940,12 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                             await self.send_delivery_failure_notification(
                                 send_user_name, send_user_id, item_id,
                                 f"多数量发货成功，共发送 {len(delivery_contents)} 个卡券", chat_id,
-                                order_id=order_id,
+                                order_id=order_id, partial_send=any_send_failed,
                             )
                         else:
                             await self.send_delivery_failure_notification(
                                 send_user_name, send_user_id, item_id, "发货成功", chat_id,
-                                order_id=order_id,
+                                order_id=order_id, partial_send=any_send_failed,
                             )
                         
                         # 更新订单状态和发货信息（不受消息发送结果影响）
@@ -2092,7 +2092,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                                 if quantity_degraded_for_dock:
                                     result_message = f"已发送 1 张对接卡券，订单数量 {quantity_to_send} 张，剩余卡密请手动补发"
                                 await self.send_delivery_failure_notification(send_user_name, send_user_id, item_id,
-                                                                              result_message, chat_id, order_id=order_id)
+                                                                              result_message, chat_id, order_id=order_id, partial_send=any_send_failed)
                             if settlement_fail_reason:
                                 await self.send_delivery_failure_notification(send_user_name, send_user_id, item_id,
                                                                               settlement_fail_reason, chat_id, order_id=order_id)
