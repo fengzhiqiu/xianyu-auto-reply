@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.login_session import login_session_claims
 from app.core import security
 from app.core.config import get_settings
 from common.models.user import User
@@ -25,6 +26,7 @@ class AuthService(UserAuthService):
             "sub": str(user.id),
             "username": user.username,
             "role": user.role.value,
+            **login_session_claims(user),
         }
         return security.create_access_token(
             payload,
@@ -37,6 +39,7 @@ class AuthService(UserAuthService):
             "sub": str(user.id),
             "username": user.username,
             "role": user.role.value,
+            **login_session_claims(user),
         }
         return security.create_refresh_token(
             payload,

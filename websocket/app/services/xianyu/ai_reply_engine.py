@@ -676,6 +676,7 @@ class AIReplyEngine:
         item_id: str,
         db_session: AsyncSession,
         skip_wait: bool = False,
+        owner_id: int | None = None,
     ) -> Optional[str]:
         """生成AI回复
         
@@ -688,6 +689,7 @@ class AIReplyEngine:
             item_id: 商品ID
             db_session: 数据库会话
             skip_wait: 是否跳过等待（默认False）
+            owner_id: 卖家所属用户，限制扩展历史的读取范围
             
         Returns:
             AI回复或None
@@ -766,7 +768,7 @@ class AIReplyEngine:
                 
                 # 获取对话历史
                 context_stmt = (
-                    select(AIChatMessage.role, AIChatMessage.content)
+                    select(AIChatMessage.role, AIChatMessage.content, AIChatMessage.created_at)
                     .where(
                         AIChatMessage.chat_id == chat_id,
                         AIChatMessage.cookie_id == cookie_id,
@@ -778,7 +780,7 @@ class AIReplyEngine:
                 )
                 context_result = await db_session.execute(context_stmt)
                 context_rows = context_result.all()
-                context = [{"role": row[0], "content": row[1]} for row in reversed(context_rows)]
+                context = [{"role": row[0], "content": row[1], "created_at": row[2]} for row in reversed(context_rows)]
                 
                 # 获取议价次数
                 from sqlalchemy import func
@@ -822,7 +824,9 @@ class AIReplyEngine:
                 custom_prompts = settings.get("custom_prompts", "")
                 if isinstance(custom_prompts, str) and custom_prompts:
                     try:
-                        custom_prompts = json.loads(custom_prompts)
+                        custom_prompts = json.loads(custom_prompts, strict=False)
+                        if not isinstance(custom_prompts, dict):
+                            custom_prompts = {}
                     except Exception:
                         custom_prompts = {}
                 elif not isinstance(custom_prompts, dict):
@@ -857,20 +861,18 @@ class AIReplyEngine:
                     "最新完整商品描述与旧特殊说明冲突时以最新完整描述为准。不要输出内部标记、订单号或系统结构。"
                 )
                 # 构建对话历史
-                history = context[-10:]
+                from app.services.xianyu.ai_reply_context import build_enriched_context
+                context_str, trade_hint = await build_enriched_context(
+                    db_session, chat_id=chat_id, account_id=cookie_id, current_message=message,
+                    fallback_context=context, buyer_id=user_id, item_id=item_id, owner_id=owner_id,
+                )
                 lease = CURRENT_AI_LEASE.get()
                 if lease:
-                    remaining = lease.cfg['max_history_chars']
-                    kept = []
-                    for msg in reversed(history):
-                        text = str(msg['content'])
-                        if len(text) > remaining:
-                            break
-                        kept.append(msg)
-                        remaining -= len(text)
-                    history = list(reversed(kept))
-                context_str = "\n".join([f"{msg['role']}: {msg['content']}" for msg in history])
-                
+                    limit = max(0, lease.cfg['max_history_chars'])
+                    context_str = context_str[-limit:] if limit else ""
+                if (item_info.get("order_context") or {}).get("match_status") in ("not_found", "unavailable"):
+                    item_desc += "\n平台历史线索（仅供参考，不能据此确认当前订单）：" + trade_hint
+
                 # 构建用户消息
                 max_bargain_rounds = settings.get("max_bargain_rounds", 3)
                 max_discount_percent = settings.get("max_discount_percent", 10)

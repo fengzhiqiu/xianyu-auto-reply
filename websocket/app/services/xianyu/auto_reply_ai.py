@@ -147,6 +147,7 @@ class AutoReplyAiMixin:
                 user_id=send_user_id,
                 item_id=item_id or "",
                 db_session=session,
+                owner_id=account.owner_id,
                 skip_wait=True,
             )
             

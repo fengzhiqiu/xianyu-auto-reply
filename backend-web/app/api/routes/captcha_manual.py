@@ -319,10 +319,10 @@ async def manual_captcha_stream(
     下行：以 ~8fps 轮询 websocket 服务的截图并推送 frame 事件。
     上行：接收 input 事件并实时转发到真实页面；支持 ping 心跳。
     """
-    from app.core.security import decode_token
+    from app.core.security import decode_access_token
     from jose import JWTError
     from common.models import UserRole, UserStatus
-    from common.schemas.auth import TokenPayload
+    from app.services.login_session_service import load_login_session_user
 
     await websocket.accept()
 
@@ -331,15 +331,13 @@ async def manual_captcha_stream(
         await websocket.close(code=4401)
         return
     try:
-        payload = TokenPayload(**decode_token(token))
-        user_id = int(payload.sub)
+        payload = decode_access_token(token)
+        async with async_session_maker() as session:
+            user = await load_login_session_user(session, payload)
     except (JWTError, ValueError, TypeError):
         await websocket.close(code=4401)
         return
 
-    async with async_session_maker() as session:
-        result = await session.execute(select(User).where(User.id == user_id))
-        user = result.scalar_one_or_none()
     if not user or user.status != UserStatus.ACTIVE or user.role != UserRole.ADMIN:
         await websocket.close(code=4403)
         return

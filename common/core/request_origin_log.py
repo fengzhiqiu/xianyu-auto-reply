@@ -29,10 +29,10 @@ class RequestOriginLoggingMiddleware:
         state = scope.setdefault("state", {})
         request_id = state.setdefault("request_id", uuid4().hex)
         origin = format_request_origin(scope)
-        metadata = "method={!r} path={!r} query={!r}".format(
+        # 签名截图和 WebSocket 链接可能包含短期凭证，不记录查询串。
+        metadata = "method={!r} path={!r}".format(
             scope.get("method", "WEBSOCKET"),
             scope.get("path", ""),
-            scope.get("query_string", b"").decode("latin-1"),
         )
         log = logger.bind(request_id=request_id, operation="request_origin")
         status: int | None = None

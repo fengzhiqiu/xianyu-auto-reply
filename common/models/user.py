@@ -10,12 +10,17 @@
 from __future__ import annotations
 
 import enum
+from typing import TYPE_CHECKING
 from datetime import datetime
 
 from sqlalchemy import BigInteger, DateTime, Enum, Index, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from common.db.base_class import Base, TimestampMixin
+
+if TYPE_CHECKING:
+    from common.models.card import Card
+    from common.models.xy_account import XYAccount
 
 
 class UserStatus(str, enum.Enum):
@@ -44,6 +49,9 @@ class User(TimestampMixin, Base):
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, comment="邮箱")
     phone: Mapped[str | None] = mapped_column(String(32), comment="手机号")
     password_hash: Mapped[str] = mapped_column(String(255), comment="密码哈希")
+    login_session_version: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, comment="登录会话版本，退出登录后撤销旧令牌",
+    )
     status: Mapped[UserStatus] = mapped_column(
         Enum(UserStatus),
         default=UserStatus.ACTIVE,

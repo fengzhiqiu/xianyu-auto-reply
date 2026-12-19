@@ -16,17 +16,21 @@ import secrets
 import sys
 import threading
 import time
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Dict, Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Query
 from loguru import logger
 from pydantic import BaseModel
 from sqlalchemy import update
 
 from common.models.token_cache import TokenCache
 from common.utils.time_utils import get_beijing_now_naive
+from app.api.deps import require_internal_auth
 
-router = APIRouter(prefix="/password-login", tags=["密码登录"])
+router = APIRouter(
+    prefix="/password-login", tags=["密码登录"],
+    dependencies=[Depends(require_internal_auth)],
+)
 
 
 # ==================== 请求/响应模型 ====================
@@ -442,10 +446,10 @@ def _save_login_result(
                 manager = get_manager()
                 if manager:
                     if is_new_account:
-                        manager.add_cookie(account_id, cookies_str, user_id)
+                        manager.add_cookie(account_id, cookies_str, user_id=user_id)
                         logger.info(f"【{account_id}】新账号已添加到CookieManager并启动WebSocket")
                     else:
-                        manager.update_cookie(account_id, cookies_str, user_id)
+                        manager.update_cookie(account_id, cookies_str, user_id=user_id)
                         logger.info(f"【{account_id}】现有账号Cookie已更新并重启WebSocket")
                 else:
                     logger.warning(f"【{account_id}】CookieManager未初始化，无法启动WebSocket")
@@ -556,7 +560,7 @@ async def password_login(request: PasswordLoginRequest):
 
 
 @router.get("/check/{session_id}", response_model=LoginStatusResponse)
-async def check_login_status(session_id: str):
+async def check_login_status(session_id: str, user_id: int = Query(..., ge=1)):
     """
     检查账号密码登录状态
     
@@ -572,11 +576,14 @@ async def check_login_status(session_id: str):
             )
         
         session_data = password_login_sessions[session_id]
+        if session_data.get("user_id") != user_id:
+            return LoginStatusResponse(status="not_found", message="会话不存在或无权访问")
         status = session_data["status"]
         
         if status == "verification_required":
             return LoginStatusResponse(
                 status="verification_required",
+                account_id=session_data.get("account_id"),
                 verification_url=session_data.get("verification_url"),
                 screenshot_path=session_data.get("screenshot_path"),
                 qr_code_url=session_data.get("qr_code_url"),
@@ -616,7 +623,7 @@ async def check_login_status(session_id: str):
 
 
 @router.delete("/cancel/{session_id}")
-async def cancel_login(session_id: str):
+async def cancel_login(session_id: str, user_id: int = Query(..., ge=1)):
     """取消登录会话"""
     try:
         if session_id not in password_login_sessions:
@@ -627,6 +634,9 @@ async def cancel_login(session_id: str):
                 "data": None
             }
         
+        if password_login_sessions[session_id].get("user_id") != user_id:
+            return {"success": False, "code": 403, "message": "会话不存在或无权访问", "data": None}
+
         # 清理会话
         del password_login_sessions[session_id]
         if session_id in password_login_locks:

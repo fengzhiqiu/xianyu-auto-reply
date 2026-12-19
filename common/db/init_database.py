@@ -39,6 +39,9 @@ from common.db.card_schema import ensure_card_schema
 from common.db.auth_security_schema import ensure_auth_security_schema
 from common.db.registration_log_schema import ensure_registration_log_schema
 from common.db.query_indexes import ensure_query_indexes
+from common.db.delivery_timeout_schema import ensure_delivery_timeout_index
+from common.db.login_session_schema import ensure_login_session_schema
+from common.db.order_full_sync_schema import ensure_order_full_sync_schema
 from common.db.session import async_engine, async_session_maker
 from common.db.query_conditions import not_deleted
 from common.models.card import Card
@@ -2360,6 +2363,11 @@ class DatabaseInitializer:
                     async with ddl_connection() as conn:
                         await ensure_notification_schema(conn)
 
+                    async with ddl_connection() as conn:
+                        await ensure_login_session_schema(conn)
+                        await ensure_order_full_sync_schema(conn)
+                        await ensure_delivery_timeout_index(conn)
+
                     # 1.1 初始化所有枚举数据字典
                     await self.init_data_dictionaries()
 
@@ -2462,6 +2470,12 @@ class DatabaseInitializer:
         """幂等初始化数据字典中的枚举值。"""
         items = (
             # 用户结算记录结果与收款方式：管理员修改选项和中文展示统一从字典读取。
+            ("order_full_sync_state", "queued", "等待启动", 10),
+            ("order_full_sync_state", "running", "同步中", 20),
+            ("order_full_sync_state", "completed", "已完成", 30),
+            ("order_full_sync_state", "partial", "部分完成", 40),
+            ("order_full_sync_state", "failed", "失败", 50),
+            ("order_full_sync_state", "interrupted", "已中断", 60),
             ("settlement_status", "pending_review", "待审核", 10),
             ("settlement_status", "approved", "已通过", 20),
             ("settlement_status", "rejected", "已拒绝", 30),

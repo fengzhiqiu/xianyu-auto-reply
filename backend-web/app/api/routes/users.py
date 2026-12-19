@@ -1,13 +1,13 @@
 import secrets
 import string
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
-from app.core.security import get_password_hash, verify_password
+from app.services.user_password_service import replace_user_password
 from common.models.user import User
 from common.schemas.common import ApiResponse
 from common.schemas.user import UserPublic, UserUpdate
@@ -71,17 +71,13 @@ async def change_password(
     user_service: UserService = Depends(deps.get_user_service),
 ) -> ApiResponse:
     """修改当前用户密码"""
-    # 验证当前密码
-    if not verify_password(payload.current_password, current_user.password_hash):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="当前密码不正确")
-    
-    # 验证新密码长度
-    if len(payload.new_password) < 6:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="新密码长度不能少于6位")
-    
-    # 更新密码
-    current_user.password_hash = get_password_hash(payload.new_password)
-    await user_service.update(current_user, UserUpdate())
+    try:
+        await replace_user_password(
+            user_service.session, current_user.id, payload.new_password,
+            current_password=payload.current_password,
+        )
+    except ValueError as exc:
+        return ApiResponse(success=False, code=40001, message=str(exc))
     
     return ApiResponse(success=True, message="密码修改成功")
 
