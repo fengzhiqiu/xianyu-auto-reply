@@ -1,3 +1,4 @@
+import AfterSalesModal from './AfterSalesModal'
 import { AIProtectionFields, DEFAULT_AI_PROTECTION, type AIProtectionConfig } from './AIProtectionFields'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -20,7 +21,7 @@ import { RefundCancelModal } from './RefundCancelModal'
 import { AgreeDeliverModal } from './AgreeDeliverModal'
 import type { AccountDetail } from '@/types'
 
-type ModalType = 'qrcode' | 'password' | 'manual' | 'edit' | 'default-reply' | 'ai-settings' | 'proxy-settings' | 'message-expire-time' | 'reply-delay' | 'face-verification' | 'confirm-receipt' | 'auto-rate' | 'delivery-disabled' | 'refund-cancel' | 'agree-deliver' | null
+type ModalType = 'qrcode' | 'password' | 'manual' | 'edit' | 'default-reply' | 'ai-settings' | 'proxy-settings' | 'message-expire-time' | 'after-sales' | 'reply-delay' | 'face-verification' | 'confirm-receipt' | 'auto-rate' | 'delivery-disabled' | 'refund-cancel' | 'agree-deliver' | null
 type DefaultReplyType = 'text' | 'api' | 'external_contact'
 
 const normalizeDefaultReplyType = (replyType: unknown): DefaultReplyType => {
@@ -238,6 +239,7 @@ export function Accounts() {
   const [messageExpireTimeSaving, setMessageExpireTimeSaving] = useState(false)
 
   // 自动回复延迟设置状态
+  const [afterSalesId, setAfterSalesId] = useState('')
   const [replyDelayAccount, setReplyDelayAccount] = useState<AccountWithKeywordCount | null>(null)
   const [replyDelay, setReplyDelay] = useState(0)
   const [replyDelaySaving, setReplyDelaySaving] = useState(false)
@@ -2692,7 +2694,7 @@ export function Accounts() {
                                 setMoreMenuAccountId(null)
                               } else {
                                 const rect = e.currentTarget.getBoundingClientRect()
-                                setMoreMenuPosition({ top: rect.bottom + 4, right: window.innerWidth - rect.right })
+                                setMoreMenuPosition({ top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 440)), right: window.innerWidth - rect.right })
                                 setMoreMenuAccountId(account.id)
                               }
                             }}
@@ -2720,7 +2722,7 @@ export function Accounts() {
               onClick={() => setMoreMenuAccountId(null)}
             />
             <div 
-              className="fixed z-50 w-40 bg-white dark:bg-slate-800 rounded-lg shadow-lg ring-1 ring-black/5 dark:ring-white/10 py-1"
+              className="fixed z-50 w-40 max-h-[calc(100vh-16px)] overflow-y-auto bg-white dark:bg-slate-800 rounded-lg shadow-lg ring-1 ring-black/5 dark:ring-white/10 py-1"
               style={{ top: moreMenuPosition.top, right: moreMenuPosition.right }}
             >
               {(() => {
@@ -2762,6 +2764,13 @@ export function Accounts() {
                     >
                       <Clock className="w-3.5 h-3.5 text-amber-500" />
                       <span className="text-slate-700 dark:text-slate-300">延迟回复</span>
+                    </button>
+                    <button
+                      onClick={() => { setAfterSalesId(account.id); setActiveModal('after-sales'); setMoreMenuAccountId(null) }}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-xs hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+                    >
+                      <Clock className="w-3.5 h-3.5 text-teal-500" />
+                      <span className="text-slate-700 dark:text-slate-300">售后超时回复</span>
                     </button>
                     <button
                       onClick={() => { openFaceVerificationModal(account); setMoreMenuAccountId(null) }}
@@ -4267,6 +4276,10 @@ export function Accounts() {
       )}
 
       {/* 自动回复延迟设置弹窗 */}
+      {activeModal === 'after-sales' && (
+        <AfterSalesModal key={afterSalesId} id={afterSalesId} close={closeModal} />
+      )}
+
       {activeModal === 'reply-delay' && replyDelayAccount && (
         <div className="modal-overlay">
           <div className="modal-content max-w-md">

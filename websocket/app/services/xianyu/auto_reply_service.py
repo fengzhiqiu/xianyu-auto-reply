@@ -131,11 +131,13 @@ class AutoReplyService(
         chat_id: str,
         item_id: Optional[str] = None,
         msg_time: str = "",
+        event_ms: int | None = None,
+        plain: bool = False,
     ) -> Optional[Any]:
         """获取自动回复(主入口)
         
         按优先级: 商品级关键词 > 通用关键词；同一范围内图片 > 站外联系方式 > API > 文本；
-        未命中关键词后再依次尝试 AI 和默认回复
+        未命中关键词后，先检查售后托管，再尝试 AI 和默认回复
         
         Args:
             send_user_name: 发送者用户名
@@ -171,6 +173,15 @@ class AutoReplyService(
                         return None
                     return keyword_reply
                 
+                from common.services.after_sales import enqueue
+                reason = await enqueue(
+                    session, self.cookie_id, chat_id, send_user_id, item_id, send_message, event_ms, plain
+                )
+                if reason:
+                    if reply_trace is not None:
+                        reply_trace.update(process_status="skipped", decision_reason=reason)
+                    return None
+
                 ai_reply = await self.get_ai_reply(
                     session, send_user_name, send_user_id, send_message, item_id, chat_id
                 )

@@ -3087,6 +3087,7 @@ class XianyuAsync:
                     # 创建WebSocket连接
                     async with await self.connection_manager.create_websocket_connection(headers) as websocket:
                         websocket_opened_at = time.time()
+                        after_sales_task = None
                         self.connection_manager.ws = websocket
                         logger.info(f"【{self.cookie_id}】WebSocket连接建立成功,开始初始化...")
                         
@@ -3125,6 +3126,9 @@ class XianyuAsync:
                                 self.connection_manager.heartbeat_loop(websocket)
                             )
                             
+                            from app.services.xianyu.after_sales_worker import run as run_after_sales
+                            after_sales_task = asyncio.create_task(run_after_sales(self, websocket))
+
                             # 启动Token刷新任务
                             if not self.token_refresh_task or self.token_refresh_task.done():
                                 self.token_refresh_task = asyncio.create_task(
@@ -3186,6 +3190,9 @@ class XianyuAsync:
                                 continue
                         
                         finally:
+                            if after_sales_task is not None:
+                                after_sales_task.cancel()
+                                await asyncio.gather(after_sales_task, return_exceptions=True)
                             # 清理WebSocket引用
                             if self.connection_manager.ws == websocket:
                                 self.connection_manager.ws = None

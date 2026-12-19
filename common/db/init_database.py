@@ -2343,6 +2343,11 @@ class DatabaseInitializer:
                     # 1. 创建所有表
                     await self.create_all_tables()
 
+                    from common.services.after_sales import Policy, Timer
+                    async with ddl_connection() as conn:
+                        for table in (Policy.__table__, Timer.__table__):
+                            await conn.run_sync(table.create, checkfirst=True)
+
                     # 安全配置按分组管理；只补字段、缺失配置和迁移分组，保留已有键值。
                     async with ddl_connection() as conn:
                         await ensure_auth_security_schema(conn)

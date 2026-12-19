@@ -347,6 +347,8 @@ class GoofishImClient(ImTokenMixin, ImTransportMixin):
         # 此时虽然响应携带 body 不会在 _send_and_wait 抛错，但消息实际未送达，
         # 需在此识别为发送失败并抛出明文原因，供上层反馈给前端。
         self._raise_if_send_rejected(response)
+        from common.services.after_sales import cancel
+        await cancel(self.account_id, cid)
         # 解析服务端返回的 messageId，供消息撤回功能使用
         body = response.get("body", {})
         message_id = ""
@@ -435,6 +437,8 @@ class GoofishImClient(ImTokenMixin, ImTransportMixin):
         )
         # 与文本发送一致，识别安全拦截等业务错误并抛出明文原因
         self._raise_if_send_rejected(response)
+        from common.services.after_sales import cancel
+        await cancel(self.account_id, cid)
         body = response.get("body", {})
         message_id = ""
         if isinstance(body, dict):

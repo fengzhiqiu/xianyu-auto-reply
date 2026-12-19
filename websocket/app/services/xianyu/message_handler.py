@@ -344,6 +344,8 @@ class MessageHandler:
                 "chat_id": chat_id,
                 "item_id": item_id,
                 "msg_time": msg_time,
+                "event_ms": message_1.get("5") or None,
+                "media_reply": message_10.get("reminderContent") in ("[图片]", "[语音]", "[视频]"),
                 "is_plain_text": self.is_plain_text_message(message),
                 "raw_message": message,
             }

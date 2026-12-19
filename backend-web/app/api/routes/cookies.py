@@ -43,6 +43,7 @@ from common.schemas.account import (
     DeliveryBlockRulesUpdate,
 )
 from common.schemas.common import ApiResponse
+from common.services.after_sales import Policy, Settings as AfterSalesSettings, save_settings
 from common.services.ai_provider_service import read_ai_enabled
 from common.services.token_renewal_cache_service import delete_token_cache
 from common.utils.auth_scope import resolve_owner_scope
@@ -841,6 +842,29 @@ async def update_account_auto_red_flower(
     account = await _get_account_or_404(current_user, account_id, account_service)
     await account_service.update_auto_red_flower(account, payload.auto_red_flower)
     return ApiResponse(success=True, message="自动求小红花设置已更新")
+
+
+@router.get("/{account_id}/after-sales", response_model=AfterSalesSettings)
+async def get_after_sales(
+    account_id: str,
+    current_user: User = Depends(deps.get_current_active_user),
+    account_service: AccountService = Depends(deps.get_account_service),
+):
+    account = await _get_account_or_404(current_user, account_id, account_service)
+    policy = await account_service.session.get(Policy, account.id)
+    return AfterSalesSettings.model_validate(policy) if policy else AfterSalesSettings()
+
+
+@router.put("/{account_id}/after-sales", response_model=ApiResponse)
+async def update_after_sales(
+    account_id: str,
+    payload: AfterSalesSettings,
+    current_user: User = Depends(deps.get_current_active_user),
+    account_service: AccountService = Depends(deps.get_account_service),
+):
+    account = await _get_account_or_404(current_user, account_id, account_service)
+    await save_settings(account_service.session, account.id, payload)
+    return ApiResponse(success=True, message="售后超时回复设置已保存")
 
 
 @router.put("/{account_id}/ai-reply-block-ordered-users", response_model=ApiResponse)

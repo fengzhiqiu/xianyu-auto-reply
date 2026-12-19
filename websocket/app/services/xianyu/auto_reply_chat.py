@@ -49,6 +49,9 @@ class AutoReplyChatMixin:
             myid = getattr(self.xianyu_instance, 'myid', self.cookie_id)
             self._merge_log_context(log_payload, myid=myid)
             if send_user_id == myid:
+                if parsed_message.get("is_plain_text") or parsed_message.get("media_reply"):
+                    from common.services.after_sales import cancel
+                    await cancel(self.cookie_id, chat_id, parsed_message.get("event_ms"))
                 # 手动发出消息。启用 AI 专用暂停时，仅暂停同买家同商品的 AI；
                 # 未启用时保留原有按会话暂停全部自动回复的行为。
                 log_payload["process_status"] = "skipped"
@@ -163,8 +166,10 @@ class AutoReplyChatMixin:
                     chat_id=chat_id,
                     item_id=item_id,
                     msg_time=msg_time,
+                    event_ms=parsed_message.get("event_ms"),
+                    plain=parsed_message.get("is_plain_text", False),
                 )
-                
+
                 if reply:
                     # 标记该消息已处理(在发送回复前标记，参照旧框架)
                     await self._mark_chat_processed(chat_id, send_message)

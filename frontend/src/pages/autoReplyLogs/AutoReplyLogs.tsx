@@ -37,6 +37,11 @@ const MATCHED_RULE_TYPE_LABELS: Record<string, string> = {
 }
 
 const DECISION_REASON_LABELS: Record<string, string> = {
+  after_sales_wait: '售后咨询，等待人工回复',
+  after_sales_pending: '售后追问，保留原计时',
+  after_sales_cooldown: '售后提示冷却中',
+  after_sales_old: '售后历史或重复消息',
+  after_sales_ignored: '售后非咨询消息',
   processing: '处理中',
   self_message: '本人发送消息',
   system_message: '系统消息',

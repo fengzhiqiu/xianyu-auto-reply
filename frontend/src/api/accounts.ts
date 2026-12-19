@@ -834,3 +834,16 @@ export const importAccountsExcel = async (file: File, enableAll: boolean): Promi
   })
   return response.json()
 }
+
+export interface AfterSalesSettings {
+  enabled: boolean
+  wait_minutes: number
+  cooldown_hours: number
+  message: string
+}
+
+export const getAfterSales = (id: string) =>
+  get<AfterSalesSettings>(`${COOKIE_PREFIX}/${id}/after-sales`)
+
+export const updateAfterSales = (id: string, data: AfterSalesSettings) =>
+  put<ApiResponse>(`${COOKIE_PREFIX}/${id}/after-sales`, data)
