@@ -151,6 +151,11 @@ class AutoReplyAiMixin:
                 skip_wait=True,
             )
             
+            if reply == "EMPTY_REPLY":
+                if reply_trace is not None:
+                    reply_trace.update(process_status="skipped", decision_reason="ai_uncertain")
+                logger.info(f"【{self.cookie_id}】AI 不确定，等待人工回复")
+                return reply
             if reply:
                 logger.info(f"【{self.cookie_id}】AI回复生成成功: {reply[:50]}...")
                 if reply_trace is not None:

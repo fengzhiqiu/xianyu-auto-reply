@@ -52,6 +52,7 @@ const DECISION_REASON_LABELS: Record<string, string> = {
   reply_sent: '已发送回复',
   send_failed: '发送失败',
   no_rule_matched: '未匹配回复规则',
+  ai_uncertain: 'AI 不确定，等待人工回复',
   failed: '处理失败',
   auto_delivery: '自动发货',
   chat_paused: '会话已暂停',
